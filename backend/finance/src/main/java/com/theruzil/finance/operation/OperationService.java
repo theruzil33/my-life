@@ -1,99 +1,107 @@
 package com.theruzil.finance.operation;
 
-import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import com.theruzil.finance.category.Category;
+import com.theruzil.finance.account.Accounts;
+import com.theruzil.finance.account.TransferService;
+import com.theruzil.finance.account.TransferService.Transfer;
 import com.theruzil.finance.category.CategoryNotFoundException;
 import com.theruzil.finance.category.CategoryRepository;
+import com.theruzil.finance.category.CategoryType;
 import com.theruzil.finance.operation.dto.OperationRequest;
 import com.theruzil.finance.operation.dto.OperationResponse;
 
 @Service
+@Transactional
 public class OperationService {
+    private final OperationRepository operations;
+    private final CategoryRepository categories;
+    private final Accounts accounts;
+    private final TransferService transfers;
 
-    private static final int MAX_SCALE = 2;
-
-    private final OperationRepository operationRepository;
-
-    private final CategoryRepository categoryRepository;
-
-    public OperationService(OperationRepository operationRepository, CategoryRepository categoryRepository) {
-        this.operationRepository = operationRepository;
-        this.categoryRepository = categoryRepository;
+    public OperationService(OperationRepository operations, CategoryRepository categories,
+                            Accounts accounts, TransferService transfers) {
+        this.operations = operations;
+        this.categories = categories;
+        this.accounts = accounts;
+        this.transfers = transfers;
     }
 
-    @Transactional
-    public OperationResponse save(Long userId, OperationRequest request) {
-        validate(request);
-        Category category = categoryRepository.findByIdAndUserId(request.categoryId(), userId)
-                .orElseThrow(() -> new CategoryNotFoundException("Category not found"));
-        Instant now = Instant.now();
-        Operation operation = operationRepository
-                .findByCategoryIdAndOperationDate(category.getId(), request.date())
-                .orElseGet(() -> new Operation(userId, category.getId(), request.date(), request.amount(), now));
-        operation.updateAmount(request.amount(), now);
-        return toResponse(operationRepository.save(operation));
+    private Operation editable(Long user, Long id) {
+        var op = operations.findByIdAndUserId(id, user)
+                .orElseThrow(() -> new OperationNotFoundException("Операция не найдена"));
+        accounts.active(user, op.getAccountId());
+        return op;
+    }
+
+    public void beginImport(Long user, Long accountId) {
+        accounts.lock(user);
+        accounts.active(user, accountId);
+    }
+
+    public void importEntry(Long user, OperationRequest data) {
+        var operation = operations.findByUserIdAndAccountIdAndCategoryIdAndOperationDateAndCsvEntryTrue(
+                user, data.accountId(), data.categoryId(), data.date()).orElseGet(() -> new Operation(user, true));
+        validate(data);
+        operation.change(data, null);
+        operations.save(operation);
+    }
+
+    private void validate(OperationRequest data) {
+        if (data.categoryId() == null || data.date() == null || data.amount() == null
+                || data.amount().signum() <= 0 || data.amount().scale() > 2)
+            throw new InvalidOperationDataException("Укажите категорию, дату и положительную сумму до копеек");
+        Accounts.money(data.amount());
+    }
+
+    public OperationResponse save(Long user, Long id, OperationRequest data) {
+        validate(data);
+        accounts.lock(user);
+        accounts.active(user, data.accountId());
+        var category = categories.findByIdAndUserId(data.categoryId(), user)
+                .orElseThrow(() -> new CategoryNotFoundException("Категория не найдена"));
+        var op = id == null ? new Operation(user, false) : editable(user, id);
+        Long linked = op.getTransferId();
+        if (linked != null && (category.getType() != CategoryType.EXPENSE
+                || !op.getOperationDate().equals(data.date()) || !op.getAccountId().equals(data.accountId()))) {
+            linked = null;
+        }
+        if (data.topUp() != null) {
+            if (id != null || category.getType() != CategoryType.EXPENSE)
+                throw new InvalidOperationDataException("Пополнение доступно только для нового расхода");
+            linked = transfers.save(user, null, new Transfer(null, data.topUp().sourceAccountId(),
+                    data.accountId(), data.date(), data.topUp().amount(), data.comment())).id();
+        }
+        op.change(data, linked);
+        return response(operations.save(op));
     }
 
     @Transactional(readOnly = true)
-    public List<OperationResponse> listByDate(Long userId, LocalDate date) {
-        if (date == null) {
-            throw new InvalidOperationDataException("Operation date is required");
-        }
-        return operationRepository.findByUserIdAndOperationDateOrderById(userId, date).stream()
-                .map(this::toResponse)
-                .toList();
+    public List<OperationResponse> list(Long user, LocalDate from, LocalDate to, Long accountId) {
+        if (from == null || to == null || from.isAfter(to))
+            throw new InvalidOperationDataException("Проверьте границы периода");
+        var result = accountId == null
+                ? operations.findByUserIdAndOperationDateBetweenOrderById(user, from, to)
+                : operations.findByUserIdAndAccountIdAndOperationDateBetweenOrderById(user, accountId, from, to);
+        return result.stream().map(this::response).toList();
     }
 
-    @Transactional(readOnly = true)
-    public List<OperationResponse> listByRange(Long userId, LocalDate from, LocalDate to) {
-        if (from == null || to == null) {
-            throw new InvalidOperationDataException("Operation range bounds are required");
-        }
-        if (from.isAfter(to)) {
-            throw new InvalidOperationDataException("Operation range start must not be after end");
-        }
-        return operationRepository.findByUserIdAndOperationDateBetweenOrderById(userId, from, to).stream()
-                .map(this::toResponse)
-                .toList();
-    }
-
-    @Transactional
-    public void delete(Long userId, Long operationId) {
-        Operation operation = operationRepository.findByIdAndUserId(operationId, userId)
-                .orElseThrow(() -> new OperationNotFoundException("Operation not found"));
-        operationRepository.delete(operation);
-    }
-
-    private void validate(OperationRequest request) {
-        if (request == null) {
-            throw new InvalidOperationDataException("Operation data is required");
-        }
-        if (request.categoryId() == null) {
-            throw new InvalidOperationDataException("Operation category is required");
-        }
-        if (request.date() == null) {
-            throw new InvalidOperationDataException("Operation date is required");
-        }
-        if (request.amount() == null) {
-            throw new InvalidOperationDataException("Operation amount is required");
-        }
-        if (request.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new InvalidOperationDataException("Operation amount must be greater than zero");
-        }
-        if (request.amount().scale() > MAX_SCALE) {
-            throw new InvalidOperationDataException("Operation amount must have at most two decimal places");
+    public void delete(Long user, Long id, Long transferId) {
+        accounts.lock(user);
+        var operation = editable(user, id);
+        if (transferId != null && !transferId.equals(operation.getTransferId()))
+            throw new Accounts.Conflict("Связанный перевод изменился");
+        operations.delete(operation);
+        if (transferId != null) {
+            operations.flush();
+            transfers.delete(user, transferId);
         }
     }
 
-    private OperationResponse toResponse(Operation operation) {
-        return new OperationResponse(operation.getId(), operation.getCategoryId(), operation.getOperationDate(),
-                operation.getAmount());
+    private OperationResponse response(Operation op) {
+        return new OperationResponse(op.getId(), op.getCategoryId(), op.getOperationDate(), op.getAmount(),
+                op.getAccountId(), op.getCommentText(), op.getTransferId(), op.isTransferredFromV9());
     }
 }

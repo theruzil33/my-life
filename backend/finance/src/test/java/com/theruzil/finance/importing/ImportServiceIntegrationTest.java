@@ -20,6 +20,9 @@ import com.theruzil.finance.operation.InvalidOperationDataException;
 class ImportServiceIntegrationTest {
 
     @Autowired
+    private com.theruzil.finance.balance.BalanceService balances;
+
+    @Autowired
     private ImportService importService;
 
     @Autowired
@@ -31,9 +34,10 @@ class ImportServiceIntegrationTest {
     @Test
     void rollsBackCreatedCategoriesAndOperationsOnError() {
         Long userId = randomUserId();
+        Long account = balances.get(userId).accounts().get(0).id();
         String csv = "Статьи расходов\nЕда,Продукты,100,,,1.005";
 
-        assertThatThrownBy(() -> importService.importCsv(userId, 2026, 5, stream(csv)))
+        assertThatThrownBy(() -> importService.importCsv(userId, account, 2026, 5, stream(csv)))
                 .isInstanceOf(InvalidOperationDataException.class);
 
         assertThat(categoryRepository.findByUserIdOrderBySortOrderAscIdAsc(userId)).isEmpty();
@@ -44,15 +48,16 @@ class ImportServiceIntegrationTest {
     @Test
     void importIsIdempotentAndKeepsUserData() {
         Long userId = randomUserId();
+        Long account = balances.get(userId).accounts().get(0).id();
         String csv = "Статьи расходов\nЕда,Продукты,100,,,10,,20";
 
-        importService.importCsv(userId, 2026, 5, stream(csv));
+        importService.importCsv(userId, account, 2026, 5, stream(csv));
         int categoriesAfterFirst = categoryRepository.findByUserIdOrderBySortOrderAscIdAsc(userId).size();
         int operationsAfterFirst = operationRepository
                 .findByUserIdAndOperationDateBetweenOrderById(userId, LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 31))
                 .size();
 
-        importService.importCsv(userId, 2026, 5, stream(csv));
+        importService.importCsv(userId, account, 2026, 5, stream(csv));
 
         assertThat(categoryRepository.findByUserIdOrderBySortOrderAscIdAsc(userId)).hasSize(categoriesAfterFirst);
         assertThat(operationRepository

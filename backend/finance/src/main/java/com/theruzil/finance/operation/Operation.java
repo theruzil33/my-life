@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 
+import com.theruzil.finance.operation.dto.OperationRequest;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -37,21 +38,39 @@ public class Operation {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "account_id", nullable = false)
+    private Long accountId;
+    private Long transferId;
+    private String commentText;
+    private Boolean csvEntry;
+    private boolean transferredFromV9;
+
+    public Long getAccountId() { return accountId; }
+    public Long getTransferId() { return transferId; }
+    public String getCommentText() { return commentText; }
+    public boolean isTransferredFromV9() { return transferredFromV9; }
+
     protected Operation() {
     }
 
-    public Operation(Long userId, Long categoryId, LocalDate operationDate, BigDecimal amount, Instant now) {
+    public Operation(Long userId, boolean imported) {
         this.userId = userId;
-        this.categoryId = categoryId;
-        this.operationDate = operationDate;
-        this.amount = amount;
-        this.createdAt = now;
-        this.updatedAt = now;
+        this.csvEntry = imported ? Boolean.TRUE : null;
+        this.createdAt = Instant.now();
     }
 
-    public void updateAmount(BigDecimal amount, Instant now) {
-        this.amount = amount;
-        this.updatedAt = now;
+    public void change(OperationRequest data, Long transfer) {
+        if (id != null && (!accountId.equals(data.accountId()) || !categoryId.equals(data.categoryId())
+                || !operationDate.equals(data.date()))) {
+            csvEntry = null;
+        }
+        accountId = data.accountId();
+        categoryId = data.categoryId();
+        operationDate = data.date();
+        amount = data.amount();
+        commentText = data.comment();
+        transferId = transfer;
+        updatedAt = Instant.now();
     }
 
     public Long getId() {

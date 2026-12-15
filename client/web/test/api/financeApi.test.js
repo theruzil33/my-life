@@ -11,7 +11,7 @@ beforeEach(() => {
 
 describe('financeApi', () => {
   it('запрашивает баланс с токеном', async () => {
-    request.mockResolvedValue({ startingBalance: 0, amount: 0 })
+    request.mockResolvedValue({ availableBalance: 0, totalBalance: 0, accounts: [] })
 
     const result = await financeApi.getBalance('token')
 
@@ -19,15 +19,15 @@ describe('financeApi', () => {
       token: 'token',
       requiresAuth: true,
     })
-    expect(result).toEqual({ startingBalance: 0, amount: 0 })
+    expect(result).toEqual({ availableBalance: 0, totalBalance: 0, accounts: [] })
   })
 
   it('изменяет начальный баланс через PUT', async () => {
     request.mockResolvedValue({ startingBalance: 100, amount: 100 })
 
-    await financeApi.updateBalance('token', 100)
+    await financeApi.saveAccount('token', { startingBalance: 100 }, 5)
 
-    expect(request).toHaveBeenCalledWith('/finances/balance', {
+    expect(request).toHaveBeenCalledWith('/finances/accounts/5', {
       method: 'PUT',
       body: { startingBalance: 100 },
       token: 'token',
@@ -153,14 +153,14 @@ describe('financeApi', () => {
     expect(result).toEqual([])
   })
 
-  it('сохраняет операцию через PUT с категорией, датой и суммой', async () => {
+  it('создаёт операцию через POST с категорией, датой и суммой', async () => {
     request.mockResolvedValue({ id: 1 })
 
-    await financeApi.saveOperation('token', { categoryId: 12, date: '2026-05-13', amount: 100.5 })
+    await financeApi.saveOperation('token', { accountId: 2, categoryId: 12, date: '2026-05-13', amount: 100.5 })
 
     expect(request).toHaveBeenCalledWith('/finances/operations', {
-      method: 'PUT',
-      body: { categoryId: 12, date: '2026-05-13', amount: 100.5 },
+      method: 'POST',
+      body: { accountId: 2, categoryId: 12, date: '2026-05-13', amount: 100.5 },
       token: 'token',
       requiresAuth: true,
     })
@@ -177,4 +177,15 @@ describe('financeApi', () => {
       requiresAuth: true,
     })
   })
+})
+
+it('отправляет покупку и пополнение вместе, а удаление связывает по идентификатору', async () => {
+  const purchase = { categoryId: 7, accountId: 2, amount: 3000, date: '2026-12-15',
+    topUp: { sourceAccountId: 1, amount: 2500 } }
+  await financeApi.saveOperation('token', purchase)
+  expect(request).toHaveBeenCalledWith('/finances/operations',
+    { token: 'token', requiresAuth: true, method: 'POST', body: purchase })
+  await financeApi.removeOperation('token', 8, 77)
+  expect(request).toHaveBeenLastCalledWith('/finances/operations/8?transferId=77',
+    { token: 'token', requiresAuth: true, method: 'DELETE' })
 })

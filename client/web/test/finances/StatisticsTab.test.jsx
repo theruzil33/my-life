@@ -118,7 +118,7 @@ describe('StatisticsTab', () => {
     await user.click(screen.getByRole('button', { name: 'Применить' }))
 
     expect(await screen.findByText('Расход: 99.00')).toBeInTheDocument()
-    expect(financeApi.listOperationsByRange).toHaveBeenLastCalledWith('token', '2026-09-01', '2026-09-30')
+    expect(financeApi.listOperationsByRange).toHaveBeenLastCalledWith('token', '2026-09-01', '2026-09-30', '')
   })
 
   it('показывает пустое состояние при отсутствии категорий', async () => {
@@ -161,6 +161,7 @@ describe('StatisticsTab', () => {
       'token',
       firstDayOfMonthIso(),
       lastDayOfMonthIso(),
+      '',
     )
   })
 
@@ -266,4 +267,18 @@ describe('StatisticsTab', () => {
 
     await waitFor(() => expect(financeApi.listOperationsByRange).toHaveBeenCalledTimes(2))
   })
+})
+
+it('суммирует покупки в ячейке и фильтрует факт без изменения общего плана', async () => {
+  const user = userEvent.setup()
+  financeApi.listCategories.mockResolvedValue([{ ...categories[1], plannedAmount: 3000 }])
+  const rows = [500, 1500, 300].map((amount, id) => ({ id, amount, date: todayIso(), categoryId: 12 }))
+  financeApi.listOperationsByRange.mockImplementation(async (_token, _from, _to, id) => id ? rows.slice(0, 2) : rows)
+  render(<StatisticsTab accounts={[{ id: 1, name: 'Карта', archived: true }]} />)
+  expect(await screen.findByText('2300.00')).toBeInTheDocument()
+  expect(screen.getByText('700.00')).toBeInTheDocument()
+  await user.selectOptions(screen.getByLabelText('Счёт'), '1')
+  expect(await screen.findByText('2000.00')).toBeInTheDocument()
+  expect(screen.getByText('1000.00')).toBeInTheDocument()
+  expect(screen.getByText('3000.00')).toBeInTheDocument()
 })

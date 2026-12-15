@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import FinancesPage from '../../src/pages/FinancesPage'
@@ -12,7 +12,11 @@ vi.mock('../../src/auth/AuthContext', () => ({
 vi.mock('../../src/api/financeApi', () => ({
   financeApi: {
     getBalance: vi.fn(),
-    updateBalance: vi.fn(),
+    accounts: vi.fn(),
+    movements: vi.fn(),
+    saveAccount: vi.fn(),
+    accountAction: vi.fn(),
+    saveTransfer: vi.fn(),
     listCategories: vi.fn(),
     createCategory: vi.fn(),
     updateCategory: vi.fn(),
@@ -53,15 +57,23 @@ function renderPage() {
 
 async function openCategories(user) {
   renderPage()
-  await screen.findByText('1300.00')
+  await screen.findByText('4 300,00 ₽')
   await user.click(screen.getByRole('tab', { name: 'Категории' }))
   return screen.getByRole('tabpanel', { name: 'Категории' })
 }
 
+const card = { id: 1, main: true, available: true, icon: '💳', name: 'Карта', balance: 1300, startingBalance: 1000 }
+const bank = { id: 2, main: false, available: false, name: 'Банк', balance: 3000, startingBalance: 3000 }
+const balance = { availableBalance: 1300, totalBalance: 4300, asOfDate: '2026-12-15', accounts: [card, bank] }
+
 beforeEach(() => {
   vi.resetAllMocks()
-  financeApi.getBalance.mockResolvedValue({ startingBalance: 1000, amount: 1300 })
-  financeApi.updateBalance.mockResolvedValue({ startingBalance: 2000, amount: 2300 })
+  localStorage.clear()
+  financeApi.accounts.mockResolvedValue(balance.accounts)
+  financeApi.movements.mockResolvedValue([])
+
+  financeApi.getBalance.mockResolvedValue(balance)
+  financeApi.saveAccount.mockImplementation(() => financeApi.getBalance.mockResolvedValue({ ...balance, totalBalance: 5300 }))
   financeApi.listCategories.mockResolvedValue(categories)
   financeApi.createCategory.mockResolvedValue({ id: 13 })
   financeApi.updateCategory.mockResolvedValue({ id: 11 })
@@ -78,8 +90,8 @@ describe('FinancesPage', () => {
   it('показывает баланс в шапке', async () => {
     renderPage()
 
-    expect(await screen.findByText('1300.00')).toBeInTheDocument()
-    expect(screen.getByText('Баланс')).toBeInTheDocument()
+    expect(await screen.findByText('4 300,00 ₽')).toBeInTheDocument()
+    expect(screen.getByText('Всего средств')).toBeInTheDocument()
   })
 
   it('показывает индикацию загрузки баланса до ответа', async () => {
@@ -88,9 +100,9 @@ describe('FinancesPage', () => {
 
     renderPage()
 
-    expect(document.querySelector('.balance-header')).toHaveTextContent('Загрузка…')
-    pending.resolve({ startingBalance: 1000, amount: 1300 })
-    expect(await screen.findByText('1300.00')).toBeInTheDocument()
+    expect(document.querySelector('.tracker-header')).toHaveTextContent('Загрузка…')
+    pending.resolve(balance)
+    expect(await screen.findByText('4 300,00 ₽')).toBeInTheDocument()
   })
 
   it('показывает сообщение об ошибке загрузки баланса', async () => {
@@ -106,8 +118,8 @@ describe('FinancesPage', () => {
   it('показывает вкладки и открывает «Операции» по умолчанию', async () => {
     renderPage()
 
-    await screen.findByText('1300.00')
-    expect(screen.queryByRole('tab', { name: 'Счета' })).not.toBeInTheDocument()
+    await screen.findByText('4 300,00 ₽')
+    expect(screen.queryByRole('tab', { name: 'Счета' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Операции' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Категории' })).toHaveAttribute('aria-selected', 'false')
     expect(screen.getByRole('tab', { name: 'Статистика' })).toBeInTheDocument()
@@ -117,21 +129,22 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
 
     await user.click(screen.getByRole('tab', { name: 'Категории' }))
-    expect(screen.getByText('1300.00')).toBeInTheDocument()
+    expect(screen.getByText('4 300,00 ₽')).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Статистика' }))
-    expect(screen.getByText('1300.00')).toBeInTheDocument()
+    expect(screen.getByText('4 300,00 ₽')).toBeInTheDocument()
   })
 
   it('изменяет начальный баланс через модальное окно', async () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
-    await user.click(screen.getByRole('button', { name: 'Изменить начальный баланс' }))
+    await screen.findByText('4 300,00 ₽')
+    await user.click(screen.getByRole('tab', { name: 'Счета' }))
+    await user.click(screen.getAllByRole('button', { name: 'Настройки' })[0])
 
     const dialog = screen.getByRole('dialog')
     const input = within(dialog).getByLabelText('Начальный баланс')
@@ -140,20 +153,21 @@ describe('FinancesPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
 
     await waitFor(() => {
-      expect(financeApi.updateBalance).toHaveBeenCalledWith('token', 2000)
+      expect(financeApi.saveAccount).toHaveBeenCalledWith('token', expect.objectContaining({startingBalance: 2000}), 1)
     })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
-    expect(await screen.findByText('2300.00')).toBeInTheDocument()
+    expect(await screen.findByText('5 300,00 ₽')).toBeInTheDocument()
   })
 
   it('позволяет задать отрицательный начальный баланс', async () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
-    await user.click(screen.getByRole('button', { name: 'Изменить начальный баланс' }))
+    await screen.findByText('4 300,00 ₽')
+    await user.click(screen.getByRole('tab', { name: 'Счета' }))
+    await user.click(screen.getAllByRole('button', { name: 'Настройки' })[0])
 
     const dialog = screen.getByRole('dialog')
     const input = within(dialog).getByLabelText('Начальный баланс')
@@ -162,7 +176,7 @@ describe('FinancesPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
 
     await waitFor(() => {
-      expect(financeApi.updateBalance).toHaveBeenCalledWith('token', -250)
+      expect(financeApi.saveAccount).toHaveBeenCalledWith('token', expect.objectContaining({startingBalance: -250}), 1)
     })
   })
 
@@ -170,27 +184,27 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
-    await user.click(screen.getByRole('button', { name: 'Изменить начальный баланс' }))
+    await screen.findByText('4 300,00 ₽')
+    await user.click(screen.getByRole('tab', { name: 'Счета' }))
+    await user.click(screen.getAllByRole('button', { name: 'Настройки' })[0])
 
     const dialog = screen.getByRole('dialog')
     await user.clear(within(dialog).getByLabelText('Начальный баланс'))
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
 
-    expect(financeApi.updateBalance).not.toHaveBeenCalled()
-    expect(within(dialog).getByText('Укажите начальный баланс')).toBeInTheDocument()
+    expect(financeApi.saveAccount).not.toHaveBeenCalled()
+    expect(within(dialog).getByText('Укажите сумму с точностью до копеек')).toBeInTheDocument()
   })
 
   it('обновляет баланс после сохранения операции', async () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     expect(financeApi.getBalance).toHaveBeenCalledTimes(1)
 
-    const input = await screen.findByLabelText('Сумма Продукты')
-    await user.type(input, '200')
-    await user.tab()
+    await user.click(await screen.findByLabelText('Добавить Продукты'))
+    await user.type(screen.getByLabelText('Сумма'), '200{Enter}')
 
     await waitFor(() => {
       expect(financeApi.saveOperation).toHaveBeenCalled()
@@ -206,7 +220,7 @@ describe('FinancesPage', () => {
 
     const user = userEvent.setup()
     renderPage()
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
 
     await user.click(screen.getByRole('tab', { name: 'Статистика' }))
     await within(screen.getByRole('tabpanel', { name: 'Статистика' })).findByText('Зарплата')
@@ -513,7 +527,7 @@ describe('FinancesPage', () => {
 
     const user = userEvent.setup()
     renderPage()
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     await user.click(screen.getByRole('tab', { name: 'Категории' }))
     const panel = screen.getByRole('tabpanel', { name: 'Категории' })
     await within(panel).findByText('Зарплата')
@@ -525,21 +539,21 @@ describe('FinancesPage', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Операции' }))
     const operationsPanel = screen.getByRole('tabpanel', { name: 'Операции' })
-    await within(operationsPanel).findByLabelText('Сумма Премия')
-    const rows = operationsPanel.querySelectorAll('.operation-row')
+    await within(operationsPanel).findByLabelText('Добавить Премия')
+    const rows = operationsPanel.querySelectorAll('.movement')
     expect(rows[0]).toHaveTextContent('Продукты')
     expect(rows[1]).toHaveTextContent('Премия')
     expect(rows[2]).toHaveTextContent('Зарплата')
   })
 
-  it('показывает кнопку импорта рядом с изменением начального баланса и открывает модальное окно', async () => {
+  it('показывает кнопку импорта рядом с переводом и открывает модальное окно', async () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
-    const header = document.querySelector('.balance-header')
+    await screen.findByText('4 300,00 ₽')
+    const header = document.querySelector('.wallet')
     const buttons = header.querySelectorAll('button')
-    expect(buttons[0]).toHaveTextContent('Изменить начальный баланс')
+    expect(buttons[0]).toHaveTextContent('Перевод')
     expect(buttons[1]).toHaveTextContent('Импорт')
 
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
@@ -553,7 +567,7 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     expect(financeApi.getBalance).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
@@ -562,6 +576,7 @@ describe('FinancesPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Импортировать' }))
 
     expect(financeApi.importFile).toHaveBeenCalledWith('token', {
+      accountId: 1,
       year: expect.any(Number),
       month: expect.any(Number),
       file: expect.any(File),
@@ -574,7 +589,7 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Импортировать' }))
@@ -588,7 +603,7 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
     const dialog = screen.getByRole('dialog')
     await user.upload(within(dialog).getByLabelText('Файл CSV'), new File(['csv'], 'Деньги.csv', { type: 'text/csv' }))
@@ -604,7 +619,7 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
     const dialog = screen.getByRole('dialog')
     await user.upload(within(dialog).getByLabelText('Файл CSV'), new File(['csv'], 'Деньги.csv', { type: 'text/csv' }))
@@ -622,7 +637,7 @@ describe('FinancesPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    await screen.findByText('1300.00')
+    await screen.findByText('4 300,00 ₽')
     await user.click(screen.getByRole('button', { name: 'Импорт' }))
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
@@ -630,4 +645,134 @@ describe('FinancesPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(financeApi.importFile).not.toHaveBeenCalled()
   })
+})
+
+describe('Счета и движения', () => {
+  it('предлагает недостающую сумму и разрешает пополнить с запасом', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByLabelText('Добавить Продукты'))
+    const price = screen.getByLabelText('Сумма')
+    expect(price).toHaveFocus()
+    await user.type(price, '3000')
+    const toggle = screen.getByLabelText('Пополнить перед покупкой')
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    const amount = screen.getByLabelText('Сумма перевода')
+    expect(amount).toHaveValue('1700')
+    await user.clear(amount)
+    await user.type(amount, '5000{Enter}')
+    expect(financeApi.saveOperation).toHaveBeenCalledWith('token', expect.objectContaining({
+      amount: 3000, accountId: 1, categoryId: 12, topUp: { sourceAccountId: 2, amount: 5000 },
+    }), undefined)
+  })
+
+  it('сохраняет расход с дефицитом без пополнения и отменяет ввод по Esc', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByLabelText('Добавить Продукты'))
+    await user.keyboard('1301{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(financeApi.saveOperation).not.toHaveBeenCalled()
+    await user.click(screen.getByLabelText('Добавить Продукты'))
+    await user.keyboard('1301{Enter}')
+    expect(financeApi.saveOperation.mock.calls[0][1]).not.toHaveProperty('topUp')
+  })
+
+  it('меняет направление перевода и сохраняет ввод при ошибке', async () => {
+    const user = userEvent.setup()
+    financeApi.saveTransfer.mockRejectedValueOnce(new Error('Ошибка перевода'))
+    renderPage()
+    await user.click(await screen.findByText('⇄ Перевод'))
+    await user.type(screen.getByLabelText('Сумма'), '500')
+    await user.click(screen.getByText('⇅ Поменять местами'))
+    expect(screen.getByText('Банк · 2 500,00 ₽')).toBeVisible()
+    await user.click(screen.getByText('Сохранить'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка перевода')
+    expect(screen.getByLabelText('Сумма')).toHaveValue('500')
+    expect(financeApi.saveTransfer).toHaveBeenCalledWith('token', expect.objectContaining({
+      sourceAccountId: 2, destinationAccountId: 1, amount: 500,
+    }), undefined)
+  })
+
+  it('редактирует перевод из истории и требует подтверждения удаления', async () => {
+    const user = userEvent.setup()
+    financeApi.movements.mockResolvedValue([{ type: 'TRANSFER', id: 8, date: balance.asOfDate, amount: 500,
+      sourceAccountId: 2, destinationAccountId: 1 }])
+    renderPage()
+    await user.click(await screen.findByRole('tab', {name:'Счета'}))
+    await user.click(await screen.findByLabelText('Изменить Банк → Карта'))
+    await user.clear(screen.getByLabelText('Сумма'))
+    await user.type(screen.getByLabelText('Сумма'), '300{Enter}')
+    expect(financeApi.saveTransfer).toHaveBeenCalledWith('token', expect.objectContaining({amount:300}), 8)
+    await user.click(await screen.findByLabelText('Удалить Банк → Карта'))
+    expect(screen.getByText('Удалить запись?')).toBeVisible()
+    await user.click(screen.getByText('Отмена'))
+  })
+
+  it.each([false, true])('удаляет перевод только при явном выборе %s', async pair => {
+    const user = userEvent.setup()
+    financeApi.movements.mockResolvedValue([
+      { type: 'EXPENSE', categoryId: 12, id: 7, accountId: 1, transferId: 8, amount: 500, date: balance.asOfDate },
+      { type: 'TRANSFER', id: 8, amount: 500, sourceAccountId: 2, destinationAccountId: 1, date: balance.asOfDate },
+    ])
+    renderPage()
+    await user.click(await screen.findByLabelText('Удалить Продукты'))
+    const checkbox = screen.getByLabelText('Также удалить связанный перевод')
+    expect(checkbox).not.toBeChecked()
+    if (pair) await user.click(checkbox)
+    await user.click(screen.getByText('Удалить'))
+    expect(financeApi.removeOperation).toHaveBeenCalledWith('token', 7, pair ? 8 : undefined)
+  })
+
+  it('показывает сумму архива и пересчитывает сверку при конфликте', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByText('Карта', { exact: false, selector: '.wallet-cards span' }))
+    await user.click(screen.getAllByText('В архив')[0])
+    expect(screen.getByText(/Перевести 1 300,00 ₽ на/)).toBeVisible()
+    await user.click(screen.getByText('Отмена'))
+    expect(financeApi.accountAction).not.toHaveBeenCalled()
+    await user.click(screen.getAllByText('Сверить')[0])
+    await user.type(screen.getByLabelText('Фактический баланс'), '1000')
+    expect(screen.getByText('Корректировка -300,00 ₽')).toBeVisible()
+    financeApi.accountAction.mockRejectedValueOnce(new ApiError('Остаток изменился', 409))
+    financeApi.getBalance.mockResolvedValue({ ...balance, accounts: [{ ...card, balance: 1200 }, bank] })
+    await user.click(screen.getByText('Подтвердить'))
+    expect(await screen.findByText('Корректировка -200,00 ₽')).toBeVisible()
+    await user.click(screen.getByText('Подтвердить'))
+    expect(financeApi.accountAction).toHaveBeenLastCalledWith('token',1,'reconciliations',
+      expect.objectContaining({ expectedBalance:1200, actualBalance:1000 }))
+  })
+
+  it('отменяет импорт при пересечении с прежними данными', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    financeApi.listOperationsByRange.mockResolvedValue([{ migrated: true }])
+    renderPage()
+    await user.click(await screen.findByText('Импорт'))
+    await user.selectOptions(screen.getByLabelText('Счёт'), '2')
+    await user.upload(screen.getByLabelText('Файл CSV'), new File(['csv'], 'test.csv', {type:'text/csv'}))
+    await user.click(screen.getByText('Импортировать'))
+    expect(confirm).toHaveBeenCalled()
+    expect(financeApi.listOperationsByRange).toHaveBeenCalledWith('token','2026-12-01','2026-12-31',2)
+    expect(financeApi.importFile).not.toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+})
+
+it('перечитывает остатки после полуночи в часовом поясе сервиса', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-12-15T20:59:55Z'))
+    financeApi.getBalance.mockResolvedValueOnce({ ...balance, timeZone: 'Europe/Moscow' })
+      .mockResolvedValue({ ...balance, timeZone: 'Europe/Moscow', asOfDate: '2026-12-16' })
+    await act(async () => { renderPage() })
+    expect(screen.getByLabelText('Дата')).toHaveValue('2026-12-15')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(screen.getByLabelText('Дата')).toHaveValue('2026-12-16')
+    expect(financeApi.movements).toHaveBeenLastCalledWith('token', { date: '2026-12-16' })
+  } finally {
+    vi.useRealTimers()
+  }
 })

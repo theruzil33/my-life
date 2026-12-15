@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { financeApi } from '../api/financeApi'
 import { useAuth } from '../auth/AuthContext'
-import { currentMonthIso } from './dates'
+import { currentMonthIso, monthRange } from './dates'
 
 const ERROR_NO_FILE = 'Выберите файл для импорта'
 const ERROR_NO_MONTH = 'Выберите месяц и год'
 
-export default function ImportFormModal({ onClose, onImported }) {
+export default function ImportFormModal({ onClose, onImported, accounts, today }) {
   const { accessToken } = useAuth()
-  const [month, setMonth] = useState(currentMonthIso())
+  const [month, setMonth] = useState(today?.slice(0, 7) ?? currentMonthIso())
+  const [accountId, setAccountId] = useState(accounts.find(a => a.main)?.id)
   const [file, setFile] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [result, setResult] = useState(null)
@@ -16,13 +17,13 @@ export default function ImportFormModal({ onClose, onImported }) {
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') {
+      if (!isSubmitting && event.key === 'Escape') {
         onClose()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [isSubmitting, onClose])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -41,7 +42,13 @@ export default function ImportFormModal({ onClose, onImported }) {
     const [year, monthNumber] = month.split('-').map(Number)
     setIsSubmitting(true)
     try {
-      const imported = await financeApi.importFile(accessToken, { year, month: monthNumber, file })
+      setResult(null)
+      const { from, to } = monthRange(month)
+      const existing = await financeApi.listOperationsByRange(accessToken, from, to, accountId)
+      if (existing.some(row => row.migrated) && !window.confirm(
+        'За этот месяц есть перенесённые записи. Импорт может повторно учесть те же суммы. Продолжить?'
+      )) return
+      const imported = await financeApi.importFile(accessToken, { year, month: monthNumber, file, accountId })
       setResult(imported)
       onImported(imported)
     } catch (submitError) {
@@ -52,7 +59,7 @@ export default function ImportFormModal({ onClose, onImported }) {
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" onClick={isSubmitting ? undefined : onClose}>
       <div
         className="modal"
         role="dialog"
@@ -65,6 +72,11 @@ export default function ImportFormModal({ onClose, onImported }) {
         </h2>
 
         <form className="auth-form" onSubmit={handleSubmit} noValidate>
+          <label className="auth-field">Счёт
+            <select disabled={isSubmitting} value={accountId} onChange={e => setAccountId(Number(e.target.value))}>
+              {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
           <div className="auth-field">
             <label htmlFor="import-month">Месяц и год</label>
             <input

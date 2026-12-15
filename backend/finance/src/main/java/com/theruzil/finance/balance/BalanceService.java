@@ -1,70 +1,28 @@
 package com.theruzil.finance.balance;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-
+import java.time.Clock;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import com.theruzil.finance.balance.dto.BalanceRequest;
+import com.theruzil.finance.account.Account;
+import com.theruzil.finance.account.Accounts;
 import com.theruzil.finance.balance.dto.BalanceResponse;
-import com.theruzil.finance.category.CategoryType;
-import com.theruzil.finance.operation.OperationRepository;
 
 @Service
 public class BalanceService {
+    private final Accounts accounts;
+    private final Clock clock;
 
-    private static final int MAX_SCALE = 2;
-
-    private final BalanceRepository balanceRepository;
-
-    private final OperationRepository operationRepository;
-
-    public BalanceService(BalanceRepository balanceRepository, OperationRepository operationRepository) {
-        this.balanceRepository = balanceRepository;
-        this.operationRepository = operationRepository;
+    public BalanceService(Accounts accounts, Clock clock) {
+        this.accounts = accounts;
+        this.clock = clock;
     }
 
-    @Transactional(readOnly = true)
     public BalanceResponse get(Long userId) {
-        BigDecimal startingBalance = startingBalance(userId);
-        return toResponse(userId, startingBalance);
-    }
-
-    @Transactional
-    public BalanceResponse update(Long userId, BalanceRequest request) {
-        BigDecimal startingBalance = validate(request);
-        Instant now = Instant.now();
-        Balance balance = balanceRepository.findById(userId).orElse(null);
-        if (balance == null) {
-            balanceRepository.save(new Balance(userId, startingBalance, now));
-        }
-        else {
-            balance.updateStartingBalance(startingBalance, now);
-            balanceRepository.save(balance);
-        }
-        return toResponse(userId, startingBalance);
-    }
-
-    private BigDecimal startingBalance(Long userId) {
-        return balanceRepository.findById(userId)
-                .map(Balance::getStartingBalance)
-                .orElse(BigDecimal.ZERO);
-    }
-
-    private BalanceResponse toResponse(Long userId, BigDecimal startingBalance) {
-        BigDecimal income = operationRepository.sumAmountByUserIdAndCategoryType(userId, CategoryType.INCOME);
-        BigDecimal expense = operationRepository.sumAmountByUserIdAndCategoryType(userId, CategoryType.EXPENSE);
-        return new BalanceResponse(startingBalance, startingBalance.add(income).subtract(expense));
-    }
-
-    private BigDecimal validate(BalanceRequest request) {
-        if (request == null || request.startingBalance() == null) {
-            throw new InvalidBalanceDataException("Starting balance is required");
-        }
-        if (request.startingBalance().scale() > MAX_SCALE) {
-            throw new InvalidBalanceDataException("Starting balance must have at most two decimal places");
-        }
-        return request.startingBalance();
+        var date = accounts.today();
+        var active = accounts.initialize(userId, date).stream().filter(a -> !a.archived()).toList();
+        var available = active.stream().filter(Account::available).map(Account::balance)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        var total = active.stream().map(Account::balance).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new BalanceResponse(date, available, total, active, clock.getZone().getId());
     }
 }

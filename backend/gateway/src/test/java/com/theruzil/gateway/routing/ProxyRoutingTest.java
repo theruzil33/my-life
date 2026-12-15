@@ -143,6 +143,16 @@ class ProxyRoutingTest {
     }
 
     @Test
+    void forwardsAccountAndTransferMutations() {
+        String token = jwtService.issueAccessToken(42L);
+        for (String path : new String[]{"/finances/accounts/5/archive", "/finances/transfers"}) {
+            var response = call(HttpMethod.POST, path, token, "{}");
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(body(response)).contains(path, "\"method\":\"POST\"", "\"userId\":\"42\"");
+        }
+    }
+
+    @Test
     void routesMediaPrefixToConfiguredServiceWithUserId() {
         String token = jwtService.issueAccessToken(42L);
 
