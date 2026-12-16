@@ -32,22 +32,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Log in to Docker Hub
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          echo "$DOCKERHUB_TOKEN" | docker login \
-            -u "$DOCKERHUB_USERNAME" --password-stdin
-
       - name: Build and push images
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          BUILDKIT_CA: ${{ secrets.BUILDKIT_CA }}
+          BUILDKIT_CERT: ${{ secrets.BUILDKIT_CERT }}
+          BUILDKIT_KEY: ${{ secrets.BUILDKIT_KEY }}
           VERSION: ${{ needs.tag.outputs.version }}
         run: |
           set -euo pipefail
+          umask 077
+          config=$(mktemp -d)
+          trap 'rm -rf "$config"' EXIT
+          export DOCKER_CONFIG="$config"
+          printf '%s\n' "${BUILDKIT_CA:?Missing BUILDKIT_CA}" > "$config/ca.pem"
+          printf '%s\n' "${BUILDKIT_CERT:?Missing BUILDKIT_CERT}" > "$config/cert.pem"
+          printf '%s\n' "${BUILDKIT_KEY:?Missing BUILDKIT_KEY}" > "$config/key.pem"
+          unset BUILDKIT_CA BUILDKIT_CERT BUILDKIT_KEY
+
+          docker buildx create --name publish --driver remote \
+            --driver-opt "cacert=$config/ca.pem,cert=$config/cert.pem,key=$config/key.pem,servername=buildkit" \
+            tcp://buildkit:1234
+          docker buildx inspect publish --bootstrap
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login \
+            -u "$DOCKERHUB_USERNAME" --password-stdin
+          unset DOCKERHUB_TOKEN
+
           build() {
-            docker buildx build --push \
+            docker buildx build --builder publish --push \
               -t "$DOCKERHUB_USERNAME/$1:$VERSION" "$2"
           }
           build my-life-gateway ./backend/gateway

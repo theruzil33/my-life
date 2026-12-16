@@ -85,12 +85,15 @@ Docker Hub при пуше тега вида `v<число>.<число>.<чис
 Теги, не подходящие под маску, workflow игнорирует.
 
 Перед использованием добавьте в репозитории Gitea
-(**Settings → Actions → Secrets**) два секрета:
+(**Settings → Actions → Secrets**) пять секретов. Для BuildKit скопируйте содержимое файлов с сервера целиком в формате PEM, включая строки BEGIN и END.
 
 | Секрет | Описание |
 | --- | --- |
 | `DOCKERHUB_USERNAME` | Логин Docker Hub |
 | `DOCKERHUB_TOKEN` | [Access Token](https://hub.docker.com/settings/security) Docker Hub (не пароль) |
+| `BUILDKIT_CA` | `gitea/buildkit-tls/client/ca.pem` |
+| `BUILDKIT_CERT` | `gitea/buildkit-tls/client/cert.pem` |
+| `BUILDKIT_KEY` | `gitea/buildkit-tls/client/key.pem` |
 
 Публикуются пять образов:
 
@@ -107,49 +110,16 @@ git tag v1.1.1
 git push origin v1.1.1
 ```
 
-Требования к runner: доступ к Docker и интернет для `docker push`.
+Для публикации нужны Docker CLI с Buildx и доступ по сети `proxy` к
+`tcp://buildkit:1234`. Сервис и сертификаты создаёт деплой Gitea в
+`home_server_config`. Подключение использует взаимную аутентификацию TLS.
+Сокет Docker или Podman в задания не монтируется. Доступ к Docker Hub
+нужен клиенту для входа и BuildKit для загрузки и публикации слоёв.
 
-Если при публикации появляется ошибка
-`failed to connect to the docker API at unix:///var/run/docker.sock`,
-значит контейнер задания не видит Docker-демон. Прокиньте сокет в runner:
-в `config.yml` act_runner добавьте
-
-```yaml
-container:
-  options: "-v /var/run/docker.sock:/var/run/docker.sock"
-  valid_volumes:
-    - /var/run/docker.sock
-```
-
-Если сам runner запущен как контейнер, сокет нужно смонтировать и в него:
-
-```bash
-docker run -d --name gitea-runner \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v $(pwd)/runner-data:/data \
-  gitea/act_runner:latest
-```
-
-**Rootless podman.** Если runner использует rootless podman (сокет
-`/run/user/<uid>/podman/podman.sock`), в `container.options` и
-`container.valid_volumes` нужно указывать **хост-путь** сокета, а не путь
-внутри контейнера runner'а:
-
-```yaml
-container:
-  options: "-v /run/user/1000/podman/podman.sock:/var/run/docker.sock"
-  valid_volumes:
-    - /run/user/1000/podman/podman.sock
-```
-
-При пустом `valid_volumes` volume из `options` не монтируется, поэтому путь
-обязательно нужно там перечислить.
-
-После правки перезапустите runner.
-
-Безопаснее не давать доступ к сокету всем заданиям, а зарегистрировать
-отдельный runner с меткой `docker`, смонтировать сокет только на нём и указать
-в workflow `runs-on: docker`.
+Если падает `docker buildx inspect publish --bootstrap`, проверьте DNS-имя
+`buildkit`, логи сервиса и срок действия сертификатов. После ротации
+обновите все три секрета BuildKit. Для первого запуска используйте новый
+тег на коммите с обновлённым workflow.
 
 ## Переменные окружения
 
