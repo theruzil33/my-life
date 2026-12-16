@@ -9,7 +9,12 @@ import com.theruzil.tracker.habit.HabitFrequency;
 import com.theruzil.tracker.habit.TimeOfDay;
 
 public record HabitRequest(String name, LocalDate startDate, HabitFrequency frequency, List<DayOfWeek> weekdays,
-        ActivityType type, List<TimeOfDay> timeOfDay, Boolean markPastCompleted) {
+        ActivityType type, List<TimeOfDay> timeOfDay, Boolean markPastCompleted, Integer weeklyGoal) {
+
+    public HabitRequest(String name, LocalDate startDate, HabitFrequency frequency, List<DayOfWeek> weekdays,
+            ActivityType type, List<TimeOfDay> timeOfDay, Boolean markPastCompleted) {
+        this(name, startDate, frequency, weekdays, type, timeOfDay, markPastCompleted, null);
+    }
 
     public HabitRequest(String name, LocalDate startDate, HabitFrequency frequency, List<DayOfWeek> weekdays,
             ActivityType type) {

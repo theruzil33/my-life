@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.theruzil.tracker.habit.ActivityType;
+import com.theruzil.tracker.habit.ActivityState;
+import com.theruzil.tracker.habit.dto.CompletionDetails;
 import com.theruzil.tracker.habit.HabitService;
 import com.theruzil.tracker.habit.TimeOfDay;
 import com.theruzil.tracker.habit.dto.HabitHistoryResponse;
@@ -61,6 +63,22 @@ public class HabitController {
         return habitService.listOnDate(userId, date, type);
     }
 
+    @GetMapping("/catalog")
+    public List<HabitResponse> catalog(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId) {
+        return habitService.catalog(userId);
+    }
+
+    @PutMapping("/{id}/state")
+    public HabitResponse changeState(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
+            @PathVariable Long id, @RequestParam ActivityState state) {
+        return habitService.changeState(userId, id, state);
+    }
+
+    @GetMapping("/history/all")
+    public List<HabitHistoryResponse> allHistory(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId) {
+        return habitService.allHistory(userId);
+    }
+
     @GetMapping("/history")
     public List<HabitHistoryResponse> history(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -73,6 +91,13 @@ public class HabitController {
             @PathVariable Long id, @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @RequestParam(required = false) TimeOfDay timeOfDay) {
         return habitService.markCompleted(userId, id, date, timeOfDay);
+    }
+
+    @PutMapping("/{id}/completions/{date}/details")
+    public HabitOnDateResponse describe(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
+            @PathVariable Long id, @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) TimeOfDay timeOfDay, @RequestBody CompletionDetails details) {
+        return habitService.describe(userId, id, date, timeOfDay, details);
     }
 
     @DeleteMapping("/{id}/completions/{date}")

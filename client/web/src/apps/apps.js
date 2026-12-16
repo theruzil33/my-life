@@ -2,7 +2,7 @@ export const APPS = [
   {
     id: 'tracker',
     title: 'Трекер',
-    description: 'Ежедневные привычки и статистика',
+    description: 'Привычки и активности',
     path: '/tracker',
     enabled: true,
   },

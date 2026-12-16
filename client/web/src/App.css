@@ -898,3 +898,109 @@
   align-items: center;
   gap: 8px;
 }
+
+/* Привычки и активности */
+.tracker-page .tracker-title { font-size: clamp(1.5rem, 4vw, 2.2rem); line-height: 1.15; }
+.tracker-page .tracker-header-row, .tracker-page .tracker-tabs,
+.tracker-page .habit-item, .tracker-page .habit-actions, .tracker-tools {
+  flex-wrap: wrap;
+}
+.tracker-tools, .tracker-progress > div, .tracker-summary > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tracker-tools { justify-content: center; }
+.tracker-page .habit-action { font-size: 0.85rem; }
+.tracker-page .habit-action:hover, .tracker-page [aria-pressed=true] {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+.tracker-page button:disabled { opacity: .5; cursor: default; }
+.tracker-page .habit-name, .tracker-plan, .tracker-summary { overflow-wrap: anywhere; }
+.tracker-page .habit-name, .tracker-page .today-activity, .tracker-page .habit-time-of-day { flex: 1 1 120px; }
+.tracker-page .habit-checkbox { flex-shrink: 0; }
+.tracker-metric { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tracker-progress > div { justify-content: space-between; flex-wrap: wrap; }
+.tracker-progress progress { display: block; width: 100%; height: 12px; accent-color: var(--accent); margin-top: 8px; }
+.tracker-plan, .tracker-free, .tracker-summary { text-align: left; }
+.tracker-plan .tracker-tools { justify-content: flex-start; }
+.tracker-page summary { cursor: pointer; font-size: .9rem; }
+.tracker-page input[type=search], .tracker-page select, .tracker-page textarea, .tracker-page input[type=time] {
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text-h);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.tracker-summaries {
+  display: grid;
+  width: min(100%, 900px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+}
+.tracker-summary { border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.tracker-summary > div { flex-wrap: wrap; gap: 8px 18px; margin: 8px 0; font-size: .82rem; }
+.tracker-summary b { display: block; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.tracker-summary b, .tracker-summary strong, .tracker-progress strong { color: var(--text-h); }
+.tracker-page .stats-square-scheduled { border-color: #cb6859; }
+.stats-square-pending { border: 1px dashed var(--accent); background: var(--accent-bg); }
+.tracker-page .stats-scroll {
+  flex: none;
+  overflow-y: hidden;
+  /* Safari рисует полосу прокрутки поверх содержимого. */
+  padding-bottom: 20px;
+}
+
+.tracker-page .stats-habit-name {
+  position: sticky;
+  left: 0;
+  background: var(--bg);
+  min-width: clamp(8rem, 22vw, 14rem);
+  max-width: clamp(8rem, 30vw, 18rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.habit-form-modal {
+  scrollbar-gutter: stable;
+}
+
+.habit-form-modal .auth-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  row-gap: 16px;
+}
+
+.habit-form-modal .auth-field {
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.habit-form-modal input:is([type="text"], [type="date"]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  font-size: max(1rem, 16px);
+}
+.tracker-page .stats-day-label { padding: 4px; white-space: nowrap; }
+.tracker-page .stats-square { margin: auto; }
+@media (max-width: 640px) {
+  .tracker-page { padding: 18px 10px; gap: 16px; }
+  .tracker-page .tracker-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .tracker-page .tracker-tab { padding: 8px; }
+  .tracker-page .tracker-header-row { justify-content: center; }
+  .tracker-page .habit-item { padding: 10px; gap: 8px; }
+  .tracker-page .today-activity { flex-basis: 100%; }
+  .tracker-page .tracker-metric { margin: 0 auto 0 0; }
+  .tracker-page .habit-actions { margin: 0; }
+  .tracker-page .today-group { padding: 10px; }
+}
+.tracker-page .habits-tab > .habits-list { max-width: 860px; }
+.tracker-page .habits-tab .habit-actions { margin-left: 0; }
+.tracker-page .habit-item .habit-action { white-space: nowrap; }
+.tracker-page .habits-tab .habit-name { flex-basis: 100px; }

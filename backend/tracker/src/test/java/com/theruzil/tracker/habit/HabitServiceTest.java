@@ -201,7 +201,7 @@ class HabitServiceTest {
     }
 
     @Test
-    void createsPastCompletionsForTaskWhenRequested() {
+    void neverInventsPastFactsForTask() {
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> {
             Habit saved = invocation.getArgument(0);
             setId(saved, 2L);
@@ -212,7 +212,7 @@ class HabitServiceTest {
                 new HabitRequest("Task", TODAY.minusDays(2), HabitFrequency.DAILY, null, TASK, true));
 
         assertThat(response.type()).isEqualTo(TASK);
-        assertThat(capturedCompletionDates()).containsExactly(TODAY.minusDays(2), TODAY.minusDays(1));
+        verifyNoInteractions(completionRepository);
     }
 
     @Test
@@ -327,7 +327,7 @@ class HabitServiceTest {
     @Test
     void listsHabitsForTodayWhenDateMissing() {
         Habit habit = habitWithId(1L, USER_ID, HABIT, "daily", TODAY.minusDays(3), HabitFrequency.DAILY, Set.of());
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, null))
                 .thenReturn(List.of(habit));
 
         List<HabitOnDateResponse> result = habitService.listOnDate(USER_ID, null, null);
@@ -341,7 +341,7 @@ class HabitServiceTest {
     @Test
     void listsActivitiesOfRequestedTypeOnly() {
         Habit task = habitWithId(2L, USER_ID, TASK, "task", TODAY.minusDays(1), HabitFrequency.DAILY, Set.of());
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, TASK))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, TASK))
                 .thenReturn(List.of(task));
 
         List<HabitOnDateResponse> result = habitService.listOnDate(USER_ID, TODAY, TASK);
@@ -354,7 +354,7 @@ class HabitServiceTest {
     void listsPastDateWithCompletionStatus() {
         LocalDate past = TODAY.minusDays(7);
         Habit habit = habitWithId(1L, USER_ID, HABIT, "daily", past.minusDays(1), HabitFrequency.DAILY, Set.of());
-        when(habitRepository.findScheduledOn(USER_ID, past, past.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, past, null))
                 .thenReturn(List.of(habit));
         when(completionRepository.findByHabitIdInAndCompletedOnBetween(Set.of(1L), past, past))
                 .thenReturn(List.of(new HabitCompletion(1L, past, NOW)));
@@ -370,7 +370,7 @@ class HabitServiceTest {
     void listsFutureDateWithoutError() {
         LocalDate future = TODAY.plusDays(10);
         Habit habit = habitWithId(1L, USER_ID, HABIT, "daily", TODAY, HabitFrequency.DAILY, Set.of());
-        when(habitRepository.findScheduledOn(USER_ID, future, future.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, future, null))
                 .thenReturn(List.of(habit));
 
         assertThat(habitService.listOnDate(USER_ID, future, null)).hasSize(1);
@@ -379,15 +379,14 @@ class HabitServiceTest {
     @Test
     void listsEmptyBeforeEarliestHabit() {
         LocalDate beforeEarliest = TODAY.minusDays(1);
-        when(habitRepository.findScheduledOn(USER_ID, beforeEarliest, beforeEarliest.getDayOfWeek(),
-                HabitFrequency.DAILY, null)).thenReturn(List.of());
+        when(habitRepository.findScheduledOn(USER_ID, beforeEarliest, null)).thenReturn(List.of());
 
         assertThat(habitService.listOnDate(USER_ID, beforeEarliest, null)).isEmpty();
     }
 
     @Test
     void listsEmptyWhenUserHasNoHabits() {
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, null))
                 .thenReturn(List.of());
 
         assertThat(habitService.listOnDate(USER_ID, null, null)).isEmpty();
@@ -745,7 +744,7 @@ class HabitServiceTest {
     void listReturnsCompletionStatusForEachTimeOfDay() {
         Habit habit = habitWithSlots(1L, USER_ID, HABIT, "Teeth", TODAY.minusDays(1), HabitFrequency.DAILY, Set.of(),
                 Set.of(TimeOfDay.MORNING, TimeOfDay.EVENING));
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, null))
                 .thenReturn(List.of(habit));
         when(completionRepository.findByHabitIdInAndCompletedOnBetween(Set.of(1L), TODAY, TODAY))
                 .thenReturn(List.of(new HabitCompletion(1L, TODAY, TimeOfDay.MORNING, NOW)));
@@ -762,7 +761,7 @@ class HabitServiceTest {
     void listMarksActivityCompletedWhenAllTimeOfDayCompleted() {
         Habit habit = habitWithSlots(1L, USER_ID, HABIT, "Teeth", TODAY, HabitFrequency.DAILY, Set.of(),
                 Set.of(TimeOfDay.MORNING, TimeOfDay.EVENING));
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, null))
                 .thenReturn(List.of(habit));
         when(completionRepository.findByHabitIdInAndCompletedOnBetween(Set.of(1L), TODAY, TODAY))
                 .thenReturn(List.of(new HabitCompletion(1L, TODAY, TimeOfDay.MORNING, NOW),
@@ -867,7 +866,7 @@ class HabitServiceTest {
                 Set.of(TimeOfDay.MORNING, TimeOfDay.EVENING));
         when(habitRepository.findByIdAndUserId(1L, USER_ID)).thenReturn(Optional.of(habit));
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(habitRepository.findScheduledOn(USER_ID, TODAY, TODAY.getDayOfWeek(), HabitFrequency.DAILY, null))
+        when(habitRepository.findScheduledOn(USER_ID, TODAY, null))
                 .thenReturn(List.of(habit));
         when(completionRepository.findByHabitIdInAndCompletedOnBetween(Set.of(1L), TODAY, TODAY))
                 .thenReturn(List.of(new HabitCompletion(1L, TODAY, TimeOfDay.MORNING, NOW),
@@ -955,5 +954,27 @@ class HabitServiceTest {
         catch (ReflectiveOperationException ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    @Test
+    void freeFactsHaveNoEmptyDays() {
+        Habit task = habitWithId(1L, USER_ID, TASK, "Pool", TODAY.minusDays(5), HabitFrequency.SPECIFIC_WEEKDAYS, Set.of());
+        when(habitRepository.findStartedBy(USER_ID, TODAY)).thenReturn(List.of(task));
+        assertThat(task.isScheduledOn(TODAY)).isTrue();
+        assertThat(task.getFrequency()).isEqualTo(HabitFrequency.FREE);
+        assertThat(habitService.history(USER_ID, task.getStartDate(), TODAY).get(0).days()).isEmpty();
+    }
+
+    @Test
+    void invalidWeeklyGoalsAndQuantitiesAreRejected() {
+        for (int n : List.of(0, 8)) {
+            assertThatThrownBy(() -> habitService.create(USER_ID, new HabitRequest("Gym", TODAY,
+                    HabitFrequency.WEEKLY, null, HABIT, null, false, n)))
+                    .isInstanceOf(InvalidHabitDataException.class);
+        }
+        HabitCompletion fact = new HabitCompletion(1L, TODAY, NOW);
+        assertThatThrownBy(() -> fact.describe(0, null)).isInstanceOf(InvalidHabitDataException.class);
+        assertThatThrownBy(() -> fact.describe(1, "x".repeat(501))).isInstanceOf(InvalidHabitDataException.class);
+        verifyNoInteractions(habitRepository);
     }
 }

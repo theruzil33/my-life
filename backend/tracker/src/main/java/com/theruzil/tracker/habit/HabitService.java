@@ -6,19 +6,20 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.theruzil.tracker.habit.dto.CompletionDetails;
 import com.theruzil.tracker.habit.dto.HabitHistoryEntry;
 import com.theruzil.tracker.habit.dto.HabitHistoryResponse;
 import com.theruzil.tracker.habit.dto.HabitOnDateResponse;
@@ -47,8 +48,9 @@ public class HabitService {
         Instant now = Instant.now(clock);
         Habit habit = new Habit(userId, request.type(), request.name().trim(), request.startDate(), request.frequency(),
                 requestedWeekdays(request), requestedTimeOfDay(request), now);
+        habit.setWeeklyGoal(goal(request));
         Habit saved = habitRepository.save(habit);
-        if (Boolean.TRUE.equals(request.markPastCompleted())) {
+        if (request.type() == ActivityType.HABIT && Boolean.TRUE.equals(request.markPastCompleted())) {
             markPastCompletions(saved, now);
         }
         return toResponse(saved);
@@ -57,9 +59,23 @@ public class HabitService {
     @Transactional
     public HabitResponse update(Long userId, Long habitId, HabitRequest request) {
         Habit habit = requireHabit(userId, habitId);
+        if (request != null && request.type() != null && request.type() != habit.getType()) {
+            request = new HabitRequest(request.name(), request.startDate(), request.frequency(), request.weekdays(),
+                    habit.getType(), request.timeOfDay(), false, request.weeklyGoal());
+        }
         validateDefinition(request);
-        habit.update(request.name().trim(), request.startDate(), request.frequency(), requestedWeekdays(request),
-                requestedTimeOfDay(request), Instant.now(clock));
+        if (request.startDate().isAfter(habit.getStartDate())) {
+            throw new InvalidHabitDataException("Нельзя скрыть прошлые дни переносом даты начала");
+        }
+        Plan current = habit.currentPlan();
+        HabitFrequency frequency = habit.getType() == ActivityType.TASK ? HabitFrequency.FREE : request.frequency();
+        var weekdays = frequency == HabitFrequency.FREE ? Set.<DayOfWeek>of() : requestedWeekdays(request);
+        var slots = requestedTimeOfDay(request);
+        if (!current.equals(Plan.of(frequency, weekdays, slots, goal(request), current.state()))) {
+            habit.preserveBefore(today());
+        }
+        habit.setWeeklyGoal(goal(request));
+        habit.update(request.name().trim(), request.startDate(), frequency, weekdays, slots, Instant.now(clock));
         return toResponse(habitRepository.save(habit));
     }
 
@@ -72,28 +88,33 @@ public class HabitService {
     @Transactional(readOnly = true)
     public List<HabitOnDateResponse> listOnDate(Long userId, LocalDate date, ActivityType type) {
         LocalDate target = date != null ? date : today();
-        List<Habit> habits = habitRepository.findScheduledOn(userId, target, target.getDayOfWeek(),
-                HabitFrequency.DAILY, type);
-        Map<Long, Set<TimeOfDay>> completedSlots = new HashMap<>();
-        Set<Long> sharedCompleted = new HashSet<>();
-        if (!habits.isEmpty()) {
-            Set<Long> habitIds = habits.stream().map(Habit::getId).collect(Collectors.toSet());
-            for (HabitCompletion completion : completionRepository.findByHabitIdInAndCompletedOnBetween(habitIds, target,
-                    target)) {
-                if (completion.getTimeOfDay() == null) {
-                    sharedCompleted.add(completion.getHabitId());
-                }
-                else {
-                    completedSlots.computeIfAbsent(completion.getHabitId(), key -> new HashSet<>())
-                            .add(completion.getTimeOfDay());
-                }
-            }
+        List<Habit> habits = habitRepository.findScheduledOn(userId, target, type);
+        var facts = completions(habits, target, target);
+        return habits.stream().map(habit -> toOnDateResponse(habit, target,
+                facts.getOrDefault(habit.getId(), Map.of()))).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<HabitResponse> catalog(Long userId) {
+        return habitRepository.findStartedBy(userId, today()).stream().map(this::toResponse).toList();
+    }
+
+    @Transactional
+    public HabitResponse changeState(Long userId, Long id, ActivityState state) {
+        Habit habit = requireHabit(userId, id);
+        if (state == ActivityState.PAUSED && habit.getType() != ActivityType.HABIT) {
+            throw new InvalidHabitDataException("Пауза доступна только для привычки");
         }
-        return habits.stream()
-                .map(habit -> toOnDateResponse(habit, target,
-                        completedSlots.getOrDefault(habit.getId(), Set.of()),
-                        sharedCompleted.contains(habit.getId())))
-                .toList();
+        if (habit.currentPlan().state() != state) {
+            habit.preserveBefore(today());
+            habit.setState(state);
+        }
+        return toResponse(habit);
+    }
+
+    @Transactional(readOnly = true)
+    public List<HabitHistoryResponse> allHistory(Long userId) {
+        return history(userId, habitRepository.findEarliestStartDate(userId).orElse(today()), today());
     }
 
     @Transactional(readOnly = true)
@@ -105,26 +126,31 @@ public class HabitService {
             throw new InvalidHabitDataException("History range start must not be after range end");
         }
         List<Habit> habits = habitRepository.findStartedBy(userId, to);
-        Map<Long, Set<CompletionKey>> completedByHabit = completedKeysByHabit(habits, from, to);
+        var facts = completions(habits, from, to);
         List<HabitHistoryResponse> result = new ArrayList<>();
         for (Habit habit : habits) {
-            Set<CompletionKey> completedKeys = completedByHabit.getOrDefault(habit.getId(), Set.of());
-            List<TimeOfDay> timeOfDay = sortedTimeOfDay(habit);
+            var remaining = new HashMap<>(facts.getOrDefault(habit.getId(), Map.of()));
             List<HabitHistoryEntry> days = new ArrayList<>();
-            for (LocalDate day : scheduledDates(habit, from, to)) {
-                if (timeOfDay.isEmpty()) {
-                    days.add(new HabitHistoryEntry(day, completedKeys.contains(new CompletionKey(day, null)), null));
-                }
-                else {
-                    for (TimeOfDay slot : timeOfDay) {
-                        days.add(new HabitHistoryEntry(day, completedKeys.contains(new CompletionKey(day, slot)),
-                                slot));
+            boolean free = habit.getType() == ActivityType.TASK;
+            if (!free) {
+                for (LocalDate day : scheduledDates(habit, from, to)) {
+                    Plan plan = habit.planOn(day);
+                    List<TimeOfDay> slots = plan.slots();
+                    if (slots.isEmpty()) {
+                        days.add(entry(day, null, remaining.remove(new CompletionKey(day, null)), plan.weeklyGoal(), false));
+                    }
+                    for (TimeOfDay slot : slots) {
+                        days.add(entry(day, slot, remaining.remove(new CompletionKey(day, slot)), plan.weeklyGoal(), false));
                     }
                 }
             }
-            if (!days.isEmpty()) {
+            // Keep facts even when the corresponding slot no longer exists.
+            remaining.forEach((key, fact) -> days.add(entry(key.date(), key.timeOfDay(), fact, null, !free)));
+            days.sort(Comparator.comparing(HabitHistoryEntry::date)
+                    .thenComparing(HabitHistoryEntry::timeOfDay, Comparator.nullsFirst(Comparator.naturalOrder())));
+            if (!days.isEmpty() || (free && habit.planOn(to).state() == ActivityState.ACTIVE)) {
                 result.add(new HabitHistoryResponse(habit.getId(), habit.getName(), habit.getStartDate(),
-                        habit.getFrequency(), sortedWeekdays(habit), days, habit.getType(), timeOfDay));
+                        habit.getFrequency(), sortedWeekdays(habit), days, habit.getType(), sortedTimeOfDay(habit)));
             }
         }
         return result;
@@ -138,6 +164,17 @@ public class HabitService {
             completionRepository.save(new HabitCompletion(habitId, date, timeOfDay, Instant.now(clock)));
         }
         return completionResponse(habit, date, timeOfDay, true);
+    }
+
+    @Transactional
+    public HabitOnDateResponse describe(Long userId, Long id, LocalDate date, TimeOfDay slot, CompletionDetails details) {
+        Habit habit = requireHabit(userId, id);
+        validateCompletionDate(habit, date, slot);
+        HabitCompletion fact = completionRepository.findByHabitIdAndCompletedOnAndTimeOfDayValue(id, date,
+                HabitCompletion.storageValue(slot)).orElseGet(() -> new HabitCompletion(id, date, slot, Instant.now(clock)));
+        fact.describe(details.quantity(), details.note());
+        completionRepository.save(fact);
+        return completionResponse(habit, date, slot, true);
     }
 
     @Transactional
@@ -182,12 +219,13 @@ public class HabitService {
             if (!habit.isScheduledOn(date)) {
                 continue;
             }
-            if (habit.getTimeOfDay().isEmpty()) {
+            List<TimeOfDay> slots = habit.planOn(date).slots();
+            if (slots.isEmpty()) {
                 if (timeOfDay != null) {
                     continue;
                 }
             }
-            else if (timeOfDay == null || !habit.getTimeOfDay().contains(timeOfDay)) {
+            else if (timeOfDay == null || !slots.contains(timeOfDay)) {
                 continue;
             }
             CompletionKey key = new CompletionKey(date, timeOfDay);
@@ -205,6 +243,11 @@ public class HabitService {
         return completions.size();
     }
 
+    private Integer goal(HabitRequest request) {
+        return request.type() == ActivityType.HABIT && request.frequency() == HabitFrequency.WEEKLY
+                ? request.weeklyGoal() : null;
+    }
+
     private void validateDefinition(HabitRequest request) {
         if (request == null) {
             throw new InvalidHabitDataException("Habit data is required");
@@ -218,13 +261,17 @@ public class HabitService {
         if (request.startDate().isAfter(today())) {
             throw new InvalidHabitDataException("Habit start date must not be in the future");
         }
-        if (request.frequency() == null) {
+        if (request.type() == ActivityType.HABIT && (request.frequency() == null || request.frequency() == HabitFrequency.FREE)) {
             throw new InvalidHabitDataException("Habit frequency is required");
         }
         if (request.type() == null) {
             throw new InvalidHabitDataException("Activity type is required");
         }
-        if (request.frequency() == HabitFrequency.SPECIFIC_WEEKDAYS && requestedWeekdays(request).isEmpty()) {
+        if (request.type() == ActivityType.HABIT && request.frequency() == HabitFrequency.WEEKLY
+                && (goal(request) == null || goal(request) < 1 || goal(request) > 7 || Boolean.TRUE.equals(request.markPastCompleted()))) {
+            throw new InvalidHabitDataException("Укажите от 1 до 7 дней в неделю без автозаполнения");
+        }
+        if (request.type() == ActivityType.HABIT && request.frequency() == HabitFrequency.SPECIFIC_WEEKDAYS && requestedWeekdays(request).isEmpty()) {
             throw new InvalidHabitDataException("At least one weekday is required for specific weekdays frequency");
         }
         if (request.timeOfDay() != null) {
@@ -250,13 +297,14 @@ public class HabitService {
         if (!habit.isScheduledOn(date)) {
             throw new InvalidHabitDataException("Habit is not scheduled on the given date");
         }
-        if (habit.getTimeOfDay().isEmpty() && timeOfDay != null) {
+        var slots = habit.planOn(date).slots();
+        if (slots.isEmpty() && timeOfDay != null) {
             throw new InvalidHabitDataException("Time of day must not be specified for activity without time of day");
         }
-        if (!habit.getTimeOfDay().isEmpty() && timeOfDay == null) {
+        if (!slots.isEmpty() && timeOfDay == null) {
             throw new InvalidHabitDataException("Time of day is required for activity with time of day");
         }
-        if (timeOfDay != null && !habit.getTimeOfDay().contains(timeOfDay)) {
+        if (timeOfDay != null && !slots.contains(timeOfDay)) {
             throw new InvalidHabitDataException("Time of day is not part of the activity");
         }
     }
@@ -266,43 +314,25 @@ public class HabitService {
                 .orElseThrow(() -> new HabitNotFoundException("Habit not found"));
     }
 
-    private Map<Long, Set<CompletionKey>> completedKeysByHabit(List<Habit> habits, LocalDate from, LocalDate to) {
+    private Map<Long, Map<CompletionKey, HabitCompletion>> completions(List<Habit> habits, LocalDate from, LocalDate to) {
         if (habits.isEmpty()) {
             return Map.of();
         }
-        Set<Long> habitIds = habits.stream().map(Habit::getId).collect(Collectors.toSet());
-        Map<Long, Set<CompletionKey>> result = new HashMap<>();
-        for (HabitCompletion completion : completionRepository.findByHabitIdInAndCompletedOnBetween(habitIds, from,
-                to)) {
-            result.computeIfAbsent(completion.getHabitId(), key -> new HashSet<>())
-                    .add(new CompletionKey(completion.getCompletedOn(), completion.getTimeOfDay()));
-        }
-        return result;
+        Set<Long> ids = habits.stream().map(Habit::getId).collect(Collectors.toSet());
+        return completionRepository.findByHabitIdInAndCompletedOnBetween(ids, from, to).stream()
+                .collect(Collectors.groupingBy(HabitCompletion::getHabitId, Collectors.toMap(
+                        fact -> new CompletionKey(fact.getCompletedOn(), fact.getTimeOfDay()), fact -> fact)));
     }
 
-    private HabitOnDateResponse completionResponse(Habit habit, LocalDate date, TimeOfDay changed,
-            boolean completed) {
-        Set<TimeOfDay> completedSlots = new HashSet<>();
-        boolean sharedCompleted = false;
-        for (HabitCompletion completion : completionRepository.findByHabitIdInAndCompletedOnBetween(
-                Set.of(habit.getId()), date, date)) {
-            if (completion.getTimeOfDay() == null) {
-                sharedCompleted = true;
-            }
-            else {
-                completedSlots.add(completion.getTimeOfDay());
-            }
+    private HabitOnDateResponse completionResponse(Habit habit, LocalDate date, TimeOfDay changed, boolean completed) {
+        var facts = new HashMap<>(completions(List.of(habit), date, date).getOrDefault(habit.getId(), Map.of()));
+        var key = new CompletionKey(date, changed);
+        if (completed) {
+            facts.computeIfAbsent(key, ignored -> new HabitCompletion(habit.getId(), date, changed, Instant.now(clock)));
+        } else {
+            facts.remove(key);
         }
-        if (changed == null) {
-            sharedCompleted = completed;
-        }
-        else if (completed) {
-            completedSlots.add(changed);
-        }
-        else {
-            completedSlots.remove(changed);
-        }
-        return toOnDateResponse(habit, date, completedSlots, sharedCompleted);
+        return toOnDateResponse(habit, date, facts);
     }
 
     private void markPastCompletions(Habit habit, Instant now) {
@@ -357,25 +387,29 @@ public class HabitService {
     }
 
     private HabitResponse toResponse(Habit habit) {
+        Plan plan = habit.currentPlan();
         return new HabitResponse(habit.getId(), habit.getName(), habit.getStartDate(), habit.getFrequency(),
-                sortedWeekdays(habit), habit.getType(), sortedTimeOfDay(habit));
+                plan.weekdays(), habit.getType(), plan.slots(), plan.weeklyGoal(), plan.state());
     }
 
-    private HabitOnDateResponse toOnDateResponse(Habit habit, LocalDate date, Set<TimeOfDay> completedSlots,
-            boolean sharedCompleted) {
-        List<TimeOfDay> timeOfDay = sortedTimeOfDay(habit);
-        List<TimeOfDayCompletion> completions = timeOfDay.stream()
-                .map(slot -> new TimeOfDayCompletion(slot, completedSlots.contains(slot)))
-                .toList();
-        boolean completed = timeOfDay.isEmpty()
-                ? sharedCompleted
-                : !completions.isEmpty() && completions.stream().allMatch(TimeOfDayCompletion::completed);
-        return new HabitOnDateResponse(habit.getId(), habit.getName(), habit.getStartDate(), habit.getFrequency(),
-                sortedWeekdays(habit), date, completed, habit.getType(), timeOfDay, completions);
+    private HabitHistoryEntry entry(LocalDate date, TimeOfDay slot, HabitCompletion fact, Integer goal, boolean extra) {
+        return new HabitHistoryEntry(date, fact != null, slot, fact == null ? 0 : fact.getQuantity(),
+                fact == null ? null : fact.getNote(), goal, extra);
+    }
+
+    private HabitOnDateResponse toOnDateResponse(Habit habit, LocalDate date, Map<CompletionKey, HabitCompletion> facts) {
+        Plan plan = habit.planOn(date);
+        List<TimeOfDayCompletion> slots = plan.slots().stream()
+                .map(slot -> new TimeOfDayCompletion(slot, facts.containsKey(new CompletionKey(date, slot)))).toList();
+        boolean completed = slots.isEmpty() ? facts.containsKey(new CompletionKey(date, null))
+                : slots.stream().allMatch(TimeOfDayCompletion::completed);
+        var details = facts.values().stream().map(fact -> entry(date, fact.getTimeOfDay(), fact, plan.weeklyGoal(), false)).toList();
+        return new HabitOnDateResponse(habit.getId(), habit.getName(), habit.getStartDate(), plan.frequency(),
+                plan.weekdays(), date, completed, habit.getType(), plan.slots(), slots, plan.weeklyGoal(), details);
     }
 
     private List<DayOfWeek> sortedWeekdays(Habit habit) {
-        return habit.getWeekdays().stream().sorted().toList();
+        return habit.getType() == ActivityType.TASK ? List.of() : habit.getWeekdays().stream().sorted().toList();
     }
 
     private List<TimeOfDay> sortedTimeOfDay(Habit habit) {

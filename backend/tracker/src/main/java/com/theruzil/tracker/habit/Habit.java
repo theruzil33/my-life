@@ -5,6 +5,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+
+import org.hibernate.annotations.SortNatural;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -18,6 +22,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
 
 @Entity
@@ -63,6 +68,47 @@ public class Habit {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16, nullable = false)
+    private ActivityState state = ActivityState.ACTIVE;
+
+    private Integer weeklyGoal;
+    private LocalDate effectiveFrom;
+
+    @ElementCollection
+    @CollectionTable(name = "tracker_plan_history", joinColumns = @JoinColumn(name = "habit_id"))
+    @MapKeyColumn(name = "valid_until")
+    @SortNatural
+    private SortedMap<LocalDate, Plan> previous = new TreeMap<>();
+
+    Plan currentPlan() {
+        return Plan.of(frequency, type == ActivityType.TASK ? Set.of() : weekdays, timeOfDay, weeklyGoal, state);
+    }
+
+    Plan planOn(LocalDate date) {
+        if (effectiveFrom == null || !date.isBefore(effectiveFrom)) {
+            return currentPlan();
+        }
+        // Each key is the exclusive end of the corresponding plan.
+        SortedMap<LocalDate, Plan> versions = previous.tailMap(date.plusDays(1));
+        return versions.get(versions.firstKey());
+    }
+
+    void preserveBefore(LocalDate today) {
+        if (today.isAfter(startDate) && !today.equals(effectiveFrom)) {
+            previous.put(today, currentPlan());
+            effectiveFrom = today;
+        }
+    }
+
+    void setState(ActivityState state) {
+        this.state = state;
+    }
+
+    void setWeeklyGoal(Integer weeklyGoal) {
+        this.weeklyGoal = weeklyGoal;
+    }
+
     protected Habit() {
     }
 
@@ -90,22 +136,16 @@ public class Habit {
     }
 
     public boolean isScheduledOn(LocalDate date) {
-        if (date.isBefore(startDate)) {
-            return false;
-        }
-        if (frequency == HabitFrequency.DAILY) {
-            return true;
-        }
-        return weekdays.contains(date.getDayOfWeek());
+        return !date.isBefore(startDate) && planOn(date).includes(date);
     }
 
     private void apply(String name, LocalDate startDate, HabitFrequency frequency, Set<DayOfWeek> weekdays,
             Set<TimeOfDay> timeOfDay, Instant now) {
         this.name = name;
         this.startDate = startDate;
-        this.frequency = frequency;
+        this.frequency = type == ActivityType.TASK ? HabitFrequency.FREE : frequency;
         this.weekdays.clear();
-        if (frequency == HabitFrequency.SPECIFIC_WEEKDAYS && weekdays != null) {
+        if (this.frequency == HabitFrequency.SPECIFIC_WEEKDAYS && weekdays != null) {
             this.weekdays.addAll(weekdays);
         }
         this.timeOfDay.clear();

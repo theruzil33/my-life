@@ -11,6 +11,8 @@ vi.mock('../../src/auth/AuthContext', () => ({
 vi.mock('../../src/api/trackerApi', () => ({
   trackerApi: {
     listOnDate: vi.fn(),
+    allHistory: vi.fn(),
+    describe: vi.fn(),
     markCompleted: vi.fn(),
     unmarkCompleted: vi.fn(),
   },
@@ -36,7 +38,7 @@ const morningHabit = {
 const dayTask = {
   id: 2,
   name: 'Созвон',
-  type: 'TASK',
+  type: 'HABIT',
   date: TODAY,
   completed: false,
   timeOfDay: ['DAY'],
@@ -75,6 +77,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   setTime(8)
   vi.resetAllMocks()
+  trackerApi.allHistory.mockResolvedValue([])
   trackerApi.listOnDate.mockResolvedValue([morningHabit, dayTask, allDayTask])
 })
 
@@ -97,7 +100,7 @@ describe('TodayTab', () => {
     render(<TodayTab />)
 
     await screen.findByRole('heading', { name: 'Утро' })
-    expect(groupHeadings()).toEqual(['Утро', 'День', 'Вечер', 'Весь день'])
+    expect(groupHeadings()).toEqual(['Утро', 'День', 'Вечер', 'Активности'])
   })
 
   it('показывает дневной порядок групп', async () => {
@@ -105,7 +108,7 @@ describe('TodayTab', () => {
     render(<TodayTab />)
 
     await screen.findByRole('heading', { name: 'День' })
-    expect(groupHeadings()).toEqual(['День', 'Вечер', 'Утро', 'Весь день'])
+    expect(groupHeadings()).toEqual(['День', 'Вечер', 'Утро', 'Активности'])
   })
 
   it('показывает вечерний порядок групп', async () => {
@@ -113,7 +116,7 @@ describe('TodayTab', () => {
     render(<TodayTab />)
 
     await screen.findByRole('heading', { name: 'Вечер' })
-    expect(groupHeadings()).toEqual(['Вечер', 'Утро', 'День', 'Весь день'])
+    expect(groupHeadings()).toEqual(['Вечер', 'Утро', 'День', 'Активности'])
   })
 
   it.each([
@@ -155,15 +158,15 @@ describe('TodayTab', () => {
 
     await screen.findByRole('heading', { name: 'Утро' })
     expect(screen.queryByRole('heading', { name: 'День' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Весь день' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Активности' })).not.toBeInTheDocument()
   })
 
-  it('показывает метки типа активности', async () => {
+  it('отделяет активности от плана', async () => {
     render(<TodayTab />)
 
     await screen.findByRole('checkbox', { name: 'Чистил зубы — Утро' })
-    expect(screen.getAllByText('Привычка').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Задача').length).toBeGreaterThan(0)
+    expect(screen.getByText('0 из 2 · 0%')).toBeInTheDocument()
+    expect(screen.getByText('Купить хлеб').closest('section')).toHaveTextContent('Без расписания')
   })
 
   it('отмечает часть дня и не меняет другую группу', async () => {
@@ -289,7 +292,7 @@ describe('TodayTab', () => {
     })
 
     await waitFor(() => expect(groupHeadings()[0]).toBe('День'))
-    expect(groupHeadings()).toEqual(['День', 'Вечер', 'Утро', 'Весь день'])
+    expect(groupHeadings()).toEqual(['День', 'Вечер', 'Утро', 'Активности'])
   })
 
   it('перечитывает активности при смене сегодняшней даты', async () => {
@@ -304,8 +307,35 @@ describe('TodayTab', () => {
       vi.advanceTimersByTime(60 * 1000)
     })
 
-    await waitFor(() =>
-      expect(trackerApi.listOnDate).toHaveBeenCalledWith('token', '2026-09-18'),
-    )
+    await waitFor(() => expect(trackerApi.listOnDate).toHaveBeenCalledWith('token', '2026-09-18'))
   })
+})
+
+it('исключает недельную цель из дневного плана и ищет свободную активность', async () => {
+  const user = userEvent.setup()
+  trackerApi.listOnDate.mockResolvedValue([
+    morningHabit,
+    allDayTask,
+    { ...dayTask, weeklyGoal: 3, frequency: 'WEEKLY' },
+  ])
+  render(<TodayTab />)
+  expect(await screen.findByText('0 из 1 · 0%')).toBeInTheDocument()
+  expect(await screen.findByText('Цели на неделю')).toBeInTheDocument()
+  await user.type(screen.getByRole('searchbox'), 'бассейн')
+  expect(screen.queryByText('Купить хлеб')).not.toBeInTheDocument()
+  expect(screen.getByText('Ничего не найдено')).toBeInTheDocument()
+})
+
+it('добавляет повтор одним нажатием и сохраняет комментарий', async () => {
+  const user = userEvent.setup()
+  const item = { ...allDayTask, details: [{ quantity: 2, note: 'Ржаной' }] }
+  trackerApi.listOnDate.mockResolvedValue([item])
+  trackerApi.describe.mockResolvedValue({ ...item, details: [{ quantity: 3, note: 'Ржаной' }] })
+  render(<TodayTab />)
+  await user.click(await screen.findByLabelText('Ещё раз · Купить хлеб'))
+  expect(trackerApi.describe).toHaveBeenCalledWith('token', 3, TODAY, null, {
+    quantity: 3,
+    note: 'Ржаной',
+  })
+  expect(await screen.findByText('×3')).toBeInTheDocument()
 })

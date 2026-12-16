@@ -9,6 +9,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface HabitCompletionRepository extends JpaRepository<HabitCompletion, Long> {
 
+    Optional<HabitCompletion> findByHabitIdAndCompletedOnAndTimeOfDayValue(Long habitId, LocalDate date, String slot);
+
     boolean existsByHabitIdAndCompletedOn(Long habitId, LocalDate completedOn);
 
     Optional<HabitCompletion> findByHabitIdAndCompletedOn(Long habitId, LocalDate completedOn);

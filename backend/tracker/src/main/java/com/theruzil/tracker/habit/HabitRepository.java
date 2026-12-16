@@ -1,6 +1,5 @@
 package com.theruzil.tracker.habit;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -18,17 +17,12 @@ public interface HabitRepository extends JpaRepository<Habit, Long> {
 
     List<Habit> findByUserIdAndTypeAndNameOrderById(Long userId, ActivityType type, String name);
 
-    @Query("""
-            select h from Habit h
-            where h.userId = :userId
-              and h.startDate <= :date
-              and (:type is null or h.type = :type)
-              and (h.frequency = :daily or :dayOfWeek member of h.weekdays)
-            order by h.id
-            """)
-    List<Habit> findScheduledOn(@Param("userId") Long userId, @Param("date") LocalDate date,
-            @Param("dayOfWeek") DayOfWeek dayOfWeek, @Param("daily") HabitFrequency daily,
-            @Param("type") ActivityType type);
+    default List<Habit> findScheduledOn(Long userId, LocalDate date, ActivityType type) {
+        return findStartedBy(userId, date).stream()
+                .filter(habit -> type == null || type == habit.getType())
+                .filter(habit -> habit.isScheduledOn(date))
+                .toList();
+    }
 
     @Query("""
             select h from Habit h
