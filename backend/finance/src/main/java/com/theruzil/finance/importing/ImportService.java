@@ -40,7 +40,7 @@ public class ImportService {
     }
 
     @Transactional
-    public ImportResultResponse importCsv(Long userId, Integer year, Integer month, InputStream input) {
+    public ImportResultResponse importCsv(Long userId, Long accountId, Integer year, Integer month, InputStream input) {
         if (input == null) {
             throw new InvalidImportDataException("Файл не загружен");
         }
@@ -55,6 +55,7 @@ public class ImportService {
         }
 
         List<ImportArticle> articles = parser.parse(new InputStreamReader(input, StandardCharsets.UTF_8));
+        operationService.beginImport(userId, accountId);
         YearMonth yearMonth = YearMonth.of(year, month);
         int monthLength = yearMonth.lengthOfMonth();
 
@@ -86,7 +87,8 @@ public class ImportService {
                     continue;
                 }
                 LocalDate date = yearMonth.atDay(daily.getKey());
-                operationService.save(userId, new OperationRequest(categoryId, date, daily.getValue()));
+                operationService.importEntry(userId, new OperationRequest(categoryId, date, daily.getValue(),
+                        accountId, null, null));
                 savedOperations++;
             }
         }

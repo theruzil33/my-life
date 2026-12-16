@@ -1,127 +1,117 @@
 package com.theruzil.finance.operation;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
+import static org.assertj.core.api.Assertions.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.List;
-import java.util.UUID;
-
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.transaction.annotation.Transactional;
-
-import com.theruzil.finance.category.Category;
-import com.theruzil.finance.category.CategoryRepository;
-import com.theruzil.finance.category.CategoryType;
+import com.theruzil.finance.account.*;
+import com.theruzil.finance.account.AccountService.*;
+import com.theruzil.finance.category.*;
+import com.theruzil.finance.operation.dto.OperationRequest;
+import com.theruzil.finance.balance.BalanceService;
 
 @SpringBootTest
-@Transactional
 class OperationRepositoryTest {
-
-    private static final Instant NOW = Instant.parse("2026-05-13T09:00:00Z");
-
-    @Autowired
-    private OperationRepository operationRepository;
-
-    @Autowired
-    private CategoryRepository categoryRepository;
-
-    private Long userId;
-
-    private Long categoryId;
+    @Autowired AccountService service;
+    @Autowired Accounts accounts;
+    @Autowired BalanceService balances;
+    @Autowired CategoryRepository categories;
+    @Autowired OperationService operations;
+    @Autowired TransferService transfers;
+    @Autowired MovementRepository movements;
+    long user, card, bank, category;
+    LocalDate day;
 
     @BeforeEach
-    void setUp() {
-        userId = randomUserId();
-        categoryId = categoryRepository
-                .save(new Category(userId, CategoryType.EXPENSE, "Продукты", null, NOW)).getId();
+    void setup() {
+        user = java.util.concurrent.ThreadLocalRandom.current().nextLong(10000000, Long.MAX_VALUE);
+        day = accounts.today();
+        card = balances.get(user).accounts().get(0).id();
+        bank = service.save(user,null,new Settings("Банк",null,null,BigDecimal.TEN,false,false)).id();
+        category = categories.save(new Category(user,CategoryType.EXPENSE,"Еда",null,Instant.now())).getId();
+    }
+
+    private OperationRequest purchase(boolean topUp) {
+        return new OperationRequest(category,day,BigDecimal.ONE,card,"Обед",
+                topUp ? new OperationRequest.TopUp(bank, BigDecimal.TEN) : null);
     }
 
     @Test
-    void existsByCategoryIdReflectsOperations() {
-        assertThat(operationRepository.existsByCategoryId(categoryId)).isFalse();
-
-        operationRepository.save(new Operation(userId, categoryId, LocalDate.parse("2026-05-13"),
-                new BigDecimal("100.00"), NOW));
-
-        assertThat(operationRepository.existsByCategoryId(categoryId)).isTrue();
-        assertThat(operationRepository.existsByCategoryId(randomUserId())).isFalse();
+    void linksAreOptionalAndOneTransferHasTwoDirections() {
+        var op = operations.save(user,null,purchase(true));
+        assertThat(balances.get(user).totalBalance()).isEqualByComparingTo("9");
+        assertThat(balances.get(user).availableBalance()).isEqualByComparingTo("9");
+        assertThat(movements.list(user,day,null)).hasSize(2);
+        assertThat(movements.list(user,null,bank)).hasSize(1);
+        assertThat(operations.list(user,day,day,bank)).isEmpty();
+        assertThat(operations.save(user,op.id(),purchase(false)).transferId()).isEqualTo(op.transferId());
+        operations.delete(user,op.id(),null);
+        assertThat(transfers.list(user)).hasSize(1);
+        transfers.delete(user,op.transferId());
+        var next = operations.save(user,null,purchase(true));
+        operations.delete(user,next.id(),next.transferId());
+        assertThat(movements.list(user,day,null)).isEmpty();
     }
 
     @Test
-    void findByUserIdAndOperationDateOrderByIdReturnsOnlyRequestedDateAndUser() {
-        Operation first = save(userId, categoryId, "2026-05-13", "10.00");
-        Operation other = save(userId, categoryId, "2026-05-14", "20.00");
-        Long otherCategory = categoryRepository
-                .save(new Category(randomUserId(), CategoryType.INCOME, "Чужая", null, NOW)).getId();
-        save(randomUserId(), otherCategory, "2026-05-13", "30.00");
-
-        List<Operation> operations = operationRepository.findByUserIdAndOperationDateOrderById(userId,
-                LocalDate.parse("2026-05-13"));
-
-        assertThat(operations).extracting(Operation::getId).containsExactly(first.getId());
-        assertThat(operations).extracting(Operation::getId).doesNotContain(other.getId());
+    void archiveRequiresConfirmedBalanceAndProtectsBothSides() {
+        operations.save(user,null,purchase(false));
+        service.archive(user,card,new Archive(BigDecimal.ONE.negate(),bank,bank));
+        assertThat(balances.get(user).accounts()).hasSize(1);
+        var transfer = transfers.list(user).get(0);
+        assertThatThrownBy(() -> transfers.delete(user,transfer.id())).isInstanceOf(OperationNotFoundException.class);
+        service.restore(user,card);
+        service.order(user,java.util.List.of(bank,card));
+        assertThat(balances.get(user).accounts().get(0).main()).isTrue();
+        service.reconcile(user,card,new Reconciliation(BigDecimal.ZERO,BigDecimal.TEN,"Сверка"));
+        service.reconcile(user,card,new Reconciliation(BigDecimal.TEN,BigDecimal.TEN,null));
+        assertThat(movements.list(user,null,card)).hasSize(3);
+        assertThat(balances.get(user).totalBalance()).isEqualByComparingTo("19");
     }
 
     @Test
-    void findByUserIdAndOperationDateBetweenOrderByIdReturnsRangeInclusive() {
-        Operation inRange = save(userId, categoryId, "2026-05-15", "10.00");
-        Long secondCategory = categoryRepository
-                .save(new Category(userId, CategoryType.INCOME, "Зарплата", null, NOW)).getId();
-        Operation outOfRange = save(userId, secondCategory, "2026-06-01", "20.00");
-
-        List<Operation> operations = operationRepository.findByUserIdAndOperationDateBetweenOrderById(userId,
-                LocalDate.parse("2026-05-01"), LocalDate.parse("2026-05-31"));
-
-        assertThat(operations).extracting(Operation::getId).containsExactly(inRange.getId());
-        assertThat(operations).extracting(Operation::getId).doesNotContain(outOfRange.getId());
+    void importOnlyUpdatesImportedEntry() {
+        operations.save(user,null,purchase(false));
+        operations.importEntry(user,purchase(false));
+        operations.importEntry(user,purchase(false));
+        assertThat(operations.list(user,day,day,card)).hasSize(2);
+        assertThat(balances.get(user).availableBalance()).isEqualByComparingTo("-2");
     }
 
     @Test
-    void sumAmountByUserIdAndCategoryTypeSumsOnlyUserAndType() {
-        Long incomeCategory = categoryRepository
-                .save(new Category(userId, CategoryType.INCOME, "Зарплата", null, NOW)).getId();
-        save(userId, categoryId, "2026-05-13", "40.00");
-        save(userId, categoryId, "2026-05-14", "5.00");
-        save(userId, incomeCategory, "2026-05-13", "100.00");
-
-        Long foreignCategory = categoryRepository
-                .save(new Category(randomUserId(), CategoryType.EXPENSE, "Чужая", null, NOW)).getId();
-        save(randomUserId(), foreignCategory, "2026-05-13", "999.00");
-
-        assertThat(operationRepository.sumAmountByUserIdAndCategoryType(userId, CategoryType.EXPENSE))
-                .isEqualByComparingTo("45.00");
-        assertThat(operationRepository.sumAmountByUserIdAndCategoryType(userId, CategoryType.INCOME))
-                .isEqualByComparingTo("100.00");
+    void changingPaymentAccountUnlinksWithoutMovingMoneyTwice() {
+        var original = operations.save(user,null,purchase(true));
+        var edit = new OperationRequest(category,day,BigDecimal.ONE,bank,"Обед",null);
+        assertThat(operations.save(user,original.id(),edit).transferId()).isNull();
+        assertThat(transfers.list(user)).hasSize(1);
+        assertThat(balances.get(user).availableBalance()).isEqualByComparingTo("10");
+        assertThat(balances.get(user).totalBalance()).isEqualByComparingTo("9");
     }
 
     @Test
-    void sumAmountByUserIdAndCategoryTypeIsZeroWhenNoOperations() {
-        assertThat(operationRepository.sumAmountByUserIdAndCategoryType(userId, CategoryType.INCOME))
-                .isEqualByComparingTo("0");
+    void rejectsForeignTargetsAndFutureMovementsWhenArchiving() {
+        long foreign = balances.get(user + 1).accounts().get(0).id();
+        var invalid = new TransferService.Transfer(null,card,foreign,day,BigDecimal.ONE,null);
+        assertThatThrownBy(() -> transfers.save(user,null,invalid)).isInstanceOf(OperationNotFoundException.class);
+        transfers.save(user,null,new TransferService.Transfer(null,card,bank,day.plusDays(1),BigDecimal.ONE,null));
+        assertThatThrownBy(() -> service.archive(user,card,new Archive(BigDecimal.ZERO,null,bank)))
+                .isInstanceOf(Accounts.Conflict.class);
+        assertThat(balances.get(user).accounts()).hasSize(2);
+        assertThat(movements.list(user+1,null,card)).isEmpty();
     }
 
     @Test
-    void uniqueCategoryAndDateConstraintRejectsDuplicate() {
-        save(userId, categoryId, "2026-05-13", "10.00");
-
-        assertThatThrownBy(() -> operationRepository.saveAndFlush(
-                new Operation(userId, categoryId, LocalDate.parse("2026-05-13"), new BigDecimal("20.00"), NOW)))
-                .isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    private Operation save(Long ownerId, Long catId, String date, String amount) {
-        return operationRepository.saveAndFlush(
-                new Operation(ownerId, catId, LocalDate.parse(date), new BigDecimal(amount), NOW));
-    }
-
-    private static Long randomUserId() {
-        return Math.abs(UUID.randomUUID().getMostSignificantBits() % 1_000_000);
+    void switchesMainAccountAndRestoresWithoutTakingOverDefault() {
+        service.save(user,bank,new Settings("Банк",null,null,BigDecimal.TEN,true,false));
+        assertThat(balances.get(user).accounts().stream().filter(Account::main).map(Account::id))
+                .containsExactly(bank);
+        service.archive(user,bank,new Archive(BigDecimal.TEN,card,card));
+        service.restore(user,bank);
+        assertThat(balances.get(user).accounts().stream().filter(Account::main).map(Account::id))
+                .containsExactly(card);
+        assertThat(balances.get(user).availableBalance()).isEqualByComparingTo("10");
     }
 }

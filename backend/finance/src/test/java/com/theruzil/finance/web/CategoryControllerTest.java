@@ -33,6 +33,9 @@ class CategoryControllerTest {
     private static final Instant NOW = Instant.parse("2026-05-13T09:00:00Z");
 
     @Autowired
+    private com.theruzil.finance.balance.BalanceService balances;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @Autowired
@@ -245,8 +248,11 @@ class CategoryControllerTest {
     @Test
     void rejectsDeletingCategoryWithOperations() throws Exception {
         Category category = categoryRepository.save(new Category(userId, CategoryType.EXPENSE, "Продукты", null, NOW));
-        operationRepository.save(new Operation(userId, category.getId(), java.time.LocalDate.parse("2026-05-13"),
-                new java.math.BigDecimal("100.00"), NOW));
+        var operation = new Operation(userId, false);
+        operation.change(new com.theruzil.finance.operation.dto.OperationRequest(category.getId(),
+                java.time.LocalDate.parse("2026-05-13"), new java.math.BigDecimal("100.00"),
+                balances.get(userId).accounts().get(0).id(), null, null), null);
+        operationRepository.save(operation);
 
         mockMvc.perform(delete("/categories/" + category.getId()).header(UserIdFilter.USER_ID_HEADER, userId))
                 .andExpect(status().isConflict())

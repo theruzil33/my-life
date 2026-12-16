@@ -16,7 +16,7 @@ const TAB_ORDER = [TODAY_TAB, HABITS_TAB, TASKS_TAB, STATISTICS_TAB]
 const TAB_LABELS = {
   [TODAY_TAB]: 'Сегодня',
   [HABITS_TAB]: 'Привычки',
-  [TASKS_TAB]: 'Задачи',
+  [TASKS_TAB]: 'Активности',
   [STATISTICS_TAB]: 'Статистика',
 }
 
@@ -29,15 +29,20 @@ export default function TrackerPage() {
     [STATISTICS_TAB]: false,
   })
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
-  const [dataVersion, setDataVersion] = useState(0)
+  const [notice, setNotice] = useState('')
+  const [dataVersion, setDataVersion] = useState({})
 
   function selectTab(tab) {
     setActiveTab(tab)
     setOpenedTabs((tabs) => (tabs[tab] ? tabs : { ...tabs, [tab]: true }))
   }
 
-  function handleImported() {
-    setDataVersion((version) => version + 1)
+  function refreshOthers(source) {
+    setDataVersion((versions) =>
+      Object.fromEntries(
+        TAB_ORDER.map((tab) => [tab, (versions[tab] ?? 0) + (tab === source ? 0 : 1)]),
+      ),
+    )
   }
 
   return (
@@ -47,7 +52,7 @@ export default function TrackerPage() {
           ← На главную
         </Link>
         <div className="tracker-header-row">
-          <h1 className="tracker-title">Трекер привычек</h1>
+          <h1 className="tracker-title">Привычки и активности</h1>
           <button type="button" className="balance-edit" onClick={() => setIsImportModalOpen(true)}>
             Импорт
           </button>
@@ -69,32 +74,44 @@ export default function TrackerPage() {
         ))}
       </div>
 
+      {notice && (
+        <p role="status">
+          Напоминание · {notice}{' '}
+          <button className="habit-action" onClick={() => setNotice('')}>
+            Закрыть
+          </button>
+        </p>
+      )}
       <div role="tabpanel" aria-label="Сегодня" hidden={activeTab !== TODAY_TAB}>
-        <TodayTab refreshToken={dataVersion} />
+        <TodayTab
+          onReminder={setNotice}
+          refreshToken={dataVersion.today}
+          onChange={() => refreshOthers(TODAY_TAB)}
+        />
       </div>
 
       {openedTabs[HABITS_TAB] && (
         <div role="tabpanel" aria-label="Привычки" hidden={activeTab !== HABITS_TAB}>
-          <HabitsTab refreshToken={dataVersion} />
+          <HabitsTab refreshToken={dataVersion.habits} onChange={() => refreshOthers(HABITS_TAB)} />
         </div>
       )}
 
       {openedTabs[TASKS_TAB] && (
-        <div role="tabpanel" aria-label="Задачи" hidden={activeTab !== TASKS_TAB}>
-          <TasksTab refreshToken={dataVersion} />
+        <div role="tabpanel" aria-label="Активности" hidden={activeTab !== TASKS_TAB}>
+          <TasksTab refreshToken={dataVersion.tasks} onChange={() => refreshOthers(TASKS_TAB)} />
         </div>
       )}
 
       {openedTabs[STATISTICS_TAB] && (
         <div role="tabpanel" aria-label="Статистика" hidden={activeTab !== STATISTICS_TAB}>
-          <StatisticsTab refreshToken={dataVersion} />
+          <StatisticsTab refreshToken={dataVersion.statistics} />
         </div>
       )}
 
       {isImportModalOpen && (
         <ImportFormModal
           onClose={() => setIsImportModalOpen(false)}
-          onImported={handleImported}
+          onImported={() => refreshOthers()}
         />
       )}
     </section>

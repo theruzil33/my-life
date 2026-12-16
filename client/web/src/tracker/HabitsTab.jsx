@@ -1,7 +1,7 @@
 import { ACTIVITY_TYPE } from './habitOptions'
 import ActivityListTab from './ActivityListTab'
 
-export default function HabitsTab({ refreshToken = 0 }) {
+export default function HabitsTab({ refreshToken = 0, onChange }) {
   return (
     <ActivityListTab
       type={ACTIVITY_TYPE.HABIT}
@@ -11,6 +11,7 @@ export default function HabitsTab({ refreshToken = 0 }) {
       modalTitle="Новая привычка"
       entityLabel="привычки"
       renameTitle="Переименовать привычку"
+      onChange={onChange}
       refreshToken={refreshToken}
     />
   )

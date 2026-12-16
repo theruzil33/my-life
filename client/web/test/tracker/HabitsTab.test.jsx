@@ -11,6 +11,9 @@ vi.mock('../../src/auth/AuthContext', () => ({
 vi.mock('../../src/api/trackerApi', () => ({
   trackerApi: {
     listOnDate: vi.fn(),
+    catalog: vi.fn(),
+    changeState: vi.fn(),
+    describe: vi.fn(),
     history: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -106,7 +109,9 @@ describe('HabitsTab', () => {
 
   it('загружает привычки на выбранную прошлую дату', async () => {
     trackerApi.listOnDate.mockImplementation((token, date) =>
-      Promise.resolve(date === '2026-09-10' ? [{ ...dailyHabits[0], completed: true, date }] : dailyHabits),
+      Promise.resolve(
+        date === '2026-09-10' ? [{ ...dailyHabits[0], completed: true, date }] : dailyHabits,
+      ),
     )
     render(<HabitsTab />)
 
@@ -161,7 +166,9 @@ describe('HabitsTab', () => {
 
   it('возвращает чекбокс в исходное состояние при ошибке отметки', async () => {
     const user = userEvent.setup()
-    trackerApi.markCompleted.mockRejectedValue(new ApiError('Habit is not scheduled on the given date', 400))
+    trackerApi.markCompleted.mockRejectedValue(
+      new ApiError('Habit is not scheduled on the given date', 400),
+    )
     render(<HabitsTab />)
 
     const checkbox = await screen.findByRole('checkbox', { name: 'Зарядка' })
@@ -198,12 +205,11 @@ describe('HabitsTab', () => {
     const dialog = await openModal(user)
 
     expect(dialog).toBeInTheDocument()
-    expect(screen.getByLabelText('Название')).toBeInTheDocument()
+    expect(screen.getByLabelText('Название')).toHaveFocus()
     expect(screen.getByLabelText('Дата начала')).toHaveValue(TODAY)
     expect(screen.getByRole('radio', { name: 'Ежедневно' })).toBeChecked()
     expect(screen.queryByRole('checkbox', { name: 'Понедельник' })).not.toBeInTheDocument()
   })
-
 
   it('показывает отдельные чекбоксы для частей дня', async () => {
     trackerApi.listOnDate.mockResolvedValue([
@@ -330,7 +336,9 @@ describe('HabitsTab', () => {
       }),
     )
     await waitFor(() =>
-      expect(screen.queryByRole('checkbox', { name: 'Чистил зубы — Вечер' })).not.toBeInTheDocument(),
+      expect(
+        screen.queryByRole('checkbox', { name: 'Чистил зубы — Вечер' }),
+      ).not.toBeInTheDocument(),
     )
     expect(screen.getByRole('checkbox', { name: 'Чистил зубы — Утро' })).toBeChecked()
   })
@@ -361,7 +369,11 @@ describe('HabitsTab', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
 
     await waitFor(() =>
-      expect(trackerApi.update).toHaveBeenCalledWith('token', 7, expect.objectContaining({ timeOfDay: [] })),
+      expect(trackerApi.update).toHaveBeenCalledWith(
+        'token',
+        7,
+        expect.objectContaining({ timeOfDay: [] }),
+      ),
     )
     expect(await screen.findByRole('checkbox', { name: 'Чистил зубы' })).not.toBeChecked()
   })
@@ -457,7 +469,9 @@ describe('HabitsTab', () => {
     fireEvent.change(screen.getByLabelText('Дата начала'), { target: { value: '2026-09-18' } })
     await user.click(screen.getByRole('button', { name: 'Создать' }))
 
-    expect(await screen.findByText('Дата начала не может быть позже сегодняшней')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Дата начала не может быть позже сегодняшней'),
+    ).toBeInTheDocument()
     expect(trackerApi.create).not.toHaveBeenCalled()
   })
 
@@ -737,4 +751,49 @@ describe('HabitsTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Habit not found')
     expect(screen.getByText('Зарядка')).toBeInTheDocument()
   })
+})
+
+it('создаёт цель по количеству дней без заполнения прошлого', async () => {
+  const user = userEvent.setup()
+  render(<HabitsTab />)
+  await openModal(user)
+  await user.type(screen.getByLabelText('Название'), 'Спорт')
+  await user.click(screen.getByText('Несколько дней в неделю'))
+  expect(screen.queryByText('Отметить прошлое выполненным')).not.toBeInTheDocument()
+  await user.selectOptions(screen.getByRole('combobox'), '4')
+  await user.click(screen.getByText('Создать'))
+  expect(trackerApi.create).toHaveBeenCalledWith(
+    'token',
+    expect.objectContaining({ frequency: 'WEEKLY', weeklyGoal: 4 }),
+  )
+})
+
+it('находит привычку вне плана и возвращает её с паузы', async () => {
+  const user = userEvent.setup()
+  const item = { ...dailyHabits[0], type: 'HABIT', state: 'PAUSED' }
+  trackerApi.catalog.mockResolvedValueOnce([item]).mockResolvedValue([{ ...item, state: 'ACTIVE' }])
+  trackerApi.changeState.mockResolvedValue({ ...item, state: 'ACTIVE' })
+  render(<HabitsTab />)
+  await user.click(screen.getByText('Управление и архив'))
+  await user.click(await screen.findByText('На паузе · 1'))
+  await user.click(screen.getByText('Возобновить'))
+  expect(trackerApi.changeState).toHaveBeenCalledWith('token', 1, 'ACTIVE')
+  await user.click(await screen.findByText('Активно · 1'))
+  expect(screen.getByText('Зарядка')).toBeInTheDocument()
+})
+
+it('сохраняет количество и комментарий в выбранный день', async () => {
+  const user = userEvent.setup()
+  trackerApi.describe.mockResolvedValue({ ...dailyHabits[0], completed: true })
+  render(<HabitsTab />)
+  await user.click(await screen.findByLabelText('Подробности Зарядка'))
+  await user.clear(screen.getByLabelText('Количество'))
+  await user.type(screen.getByLabelText('Количество'), '3')
+  await user.type(screen.getByLabelText('Комментарий'), 'Подходы')
+  await user.click(screen.getByText('Сохранить'))
+  expect(trackerApi.describe).toHaveBeenCalledWith('token', 1, TODAY, null, {
+    quantity: 3,
+    note: 'Подходы',
+  })
+  expect(screen.getByLabelText('Зарядка')).toBeChecked()
 })

@@ -2,34 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { financeApi } from '../api/financeApi'
 import { useAuth } from '../auth/AuthContext'
 import { currentMonthIso, eachIsoDate, formatDayLabel, monthRange } from './dates'
-
-const TYPE_ORDER = { EXPENSE: 0, INCOME: 1 }
-
-function orderCategories(categories) {
-  return [...categories].sort(
-    (first, second) => (TYPE_ORDER[first.type] ?? 2) - (TYPE_ORDER[second.type] ?? 2),
-  )
-}
-
-function buildBlocks(categories) {
-  const blocks = []
-  const groupIndex = new Map()
-  for (const category of orderCategories(categories)) {
-    if (category.group) {
-      const key = `${category.type}-${category.group}`
-      let block = groupIndex.get(key)
-      if (!block) {
-        block = { key, type: category.type, group: category.group, categories: [] }
-        groupIndex.set(key, block)
-        blocks.push(block)
-      }
-      block.categories.push(category)
-    } else {
-      blocks.push({ key: `category-${category.id}`, type: category.type, group: null, categories: [category] })
-    }
-  }
-  return blocks
-}
+import { buildBlocks } from './blocks'
 
 function formatAmount(value) {
   return Number(value).toFixed(2)
@@ -39,9 +12,10 @@ function hasPlan(plannedAmount) {
   return plannedAmount !== null && plannedAmount !== undefined
 }
 
-export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
+export default function StatisticsTab({ isActive = true, refreshToken = 0, accounts = [], today }) {
   const { accessToken } = useAuth()
-  const initialMonth = currentMonthIso()
+  const initialMonth = today?.slice(0, 7) ?? currentMonthIso()
+  const [accountId, setAccountId] = useState('')
   const [applied, setApplied] = useState(initialMonth)
   const [draft, setDraft] = useState(initialMonth)
   const [categories, setCategories] = useState(null)
@@ -62,7 +36,10 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
           setIsLoading(true)
         }
       })
-      .then(() => Promise.all([financeApi.listCategories(accessToken), financeApi.listOperationsByRange(accessToken, from, to)]))
+      .then(() => Promise.all([
+        financeApi.listCategories(accessToken),
+        financeApi.listOperationsByRange(accessToken, from, to, accountId),
+      ]))
       .then(([categoryList, operationList]) => {
         if (!cancelled) {
           setCategories(categoryList)
@@ -86,7 +63,7 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
       cancelled = true
     }
     // перечитывание при открытии вкладки (isActive), смене месяца (applied) и после импорта (refreshToken)
-  }, [accessToken, isActive, applied, refreshToken])
+  }, [accessToken, isActive, applied, refreshToken, accountId])
 
   function handleApply(event) {
     event.preventDefault()
@@ -111,16 +88,18 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
   let incomeTotal = 0
   let expenseTotal = 0
   for (const operation of operations ?? []) {
-    operationByCell.set(`${operation.categoryId}|${operation.date}`, operation)
+    const cell = `${operation.categoryId}|${operation.date}`
+    const cents = Math.round(operation.amount * 100)
+    operationByCell.set(cell, (operationByCell.get(cell) ?? 0) + cents)
     spentByCategoryId.set(
       operation.categoryId,
-      (spentByCategoryId.get(operation.categoryId) ?? 0) + Number(operation.amount),
+      (spentByCategoryId.get(operation.categoryId) ?? 0) + cents,
     )
     const type = typeByCategoryId.get(operation.categoryId)
     if (type === 'INCOME') {
-      incomeTotal += Number(operation.amount)
+      incomeTotal += cents
     } else if (type === 'EXPENSE') {
-      expenseTotal += Number(operation.amount)
+      expenseTotal += cents
     }
   }
 
@@ -137,6 +116,12 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
             onChange={(event) => setDraft(event.target.value)}
           />
         </div>
+        <label className="auth-field">Счёт
+          <select value={accountId} onChange={event => setAccountId(event.target.value)}>
+            <option value="">Все счета</option>
+            {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{a.archived ? ' (архив)' : ''}</option>)}
+          </select>
+        </label>
         <button type="submit" className="auth-submit">
           Применить
         </button>
@@ -158,8 +143,8 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
 
       {!isLoading && blocks.length > 0 && (
         <div className="stats-totals">
-          <span className="stats-total stats-total-income">Приход: {formatAmount(incomeTotal)}</span>
-          <span className="stats-total stats-total-expense">Расход: {formatAmount(expenseTotal)}</span>
+          <span className="stats-total stats-total-income">Приход: {formatAmount(incomeTotal / 100)}</span>
+          <span className="stats-total stats-total-expense">Расход: {formatAmount(expenseTotal / 100)}</span>
         </div>
       )}
 
@@ -194,7 +179,7 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
                   {block.categories.map((category, index) => {
                     const planned = hasPlan(category.plannedAmount) ? formatAmount(category.plannedAmount) : ''
                     const delta = hasPlan(category.plannedAmount)
-                      ? formatAmount(Number(category.plannedAmount) - (spentByCategoryId.get(category.id) ?? 0))
+                      ? formatAmount((Math.round(category.plannedAmount * 100) - (spentByCategoryId.get(category.id) ?? 0)) / 100)
                       : ''
                     return (
                       <tr key={category.id} className={`operation-row-${category.type.toLowerCase()}`}>
@@ -212,7 +197,7 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0 }) {
                           const operation = operationByCell.get(`${category.id}|${column}`)
                           return (
                             <td key={column} className="stats-cell finance-stats-cell">
-                              {operation ? formatAmount(operation.amount) : ''}
+                              {operation ? formatAmount(operation / 100) : ''}
                             </td>
                           )
                         })}

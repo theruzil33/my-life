@@ -1,8 +1,9 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useState, useRef } from 'react'
 import { trackerApi } from '../api/trackerApi'
 import { useAuth } from '../auth/AuthContext'
 import { TIME_OF_DAY_LABELS } from './habitOptions'
 import {
+  addDays,
   eachIsoDate,
   firstDayOfMonthIso,
   formatDayLabel,
@@ -11,9 +12,12 @@ import {
   todayIso,
 } from './dates'
 
+import { activityMetrics, habitMetrics, monday } from './metrics'
+
 const STATUS_LABELS = {
   completed: 'выполнено',
   scheduled: 'не выполнено',
+  pending: 'ещё есть время',
   unscheduled: 'не запланировано',
 }
 
@@ -21,90 +25,77 @@ function defaultRange() {
   return { from: firstDayOfMonthIso(), to: todayIso() }
 }
 
+async function loadReport(token, query) {
+  if (query.all) return trackerApi.allHistory(token)
+  const data = await trackerApi.history(token, query.from, query.to)
+  const start = monday(query.from)
+  if (start === query.from || !data.some((row) => row.days.some((day) => day.weeklyGoal)))
+    return data
+  // Only weekly targets need context before the visible date range.
+  const prior = await trackerApi.history(token, start, addDays(query.from, -1))
+  const byId = new Map(
+    prior.map((record) => [record.id, record.days.filter((day) => day.weeklyGoal)]),
+  )
+  return data.map((record) => ({
+    ...record,
+    weekContext: record.days.some((day) => day.weeklyGoal && monday(day.date) === start)
+      ? byId.get(record.id)
+      : null,
+  }))
+}
+
 export default function StatisticsTab({ refreshToken = 0 }) {
   const { accessToken } = useAuth()
   const [applied, setApplied] = useState(defaultRange)
+  const lastValid = useRef(applied)
   const [draft, setDraft] = useState(defaultRange)
   const [records, setRecords] = useState(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [loaded, setLoaded] = useState(null)
   const [error, setError] = useState(null)
   const [rangeError, setRangeError] = useState(null)
-  const appliedRef = useRef(applied)
+  const [query, setQuery] = useState(defaultRange)
+  const isLoading = loaded?.query !== query || loaded?.refreshToken !== refreshToken
+  const [page, setPage] = useState(0)
 
-  const loadRange = useCallback(
-    async (range, fallbackRange) => {
-      try {
-        const data = await trackerApi.history(accessToken, range.from, range.to)
+  useEffect(() => {
+    let cancelled = false
+    loadReport(accessToken, query)
+      .then((data) => {
+        if (cancelled) return
+        const range = query.all
+          ? {
+              from: data.reduce(
+                (min, row) => (row.startDate < min ? row.startDate : min),
+                todayIso(),
+              ),
+              to: todayIso(),
+            }
+          : query
+        setError(null)
         setRecords(data)
+        lastValid.current = range
         setApplied(range)
         setDraft(range)
-      } catch (loadError) {
-        setError(loadError.message)
-        if (loadError.status === 400 && fallbackRange) {
-          setDraft(fallbackRange)
-        } else if (loadError.status !== 400) {
-          setRecords(null)
-        }
-      } finally {
-        setIsLoading(false)
-      }
-    },
-    [accessToken],
-  )
-
-  useEffect(() => {
-    let cancelled = false
-    const range = defaultRange()
-    trackerApi
-      .history(accessToken, range.from, range.to)
-      .then((data) => {
-        if (!cancelled) {
-          setRecords(data)
-          setApplied(range)
-          setDraft(range)
-        }
       })
-      .catch((loadError) => {
-        if (!cancelled) {
-          setError(loadError.message)
-          setRecords(null)
-        }
+      .catch((e) => {
+        if (cancelled) return
+        setError(e.message)
+        if (e.status === 400) setDraft(lastValid.current)
+        else setRecords(null)
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false)
-        }
+        if (!cancelled) setLoaded({ query, refreshToken })
       })
     return () => {
       cancelled = true
     }
-    // начальная загрузка диапазона по умолчанию выполняется один раз при открытии вкладки
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [accessToken, query, refreshToken])
 
-  useEffect(() => {
-    appliedRef.current = applied
-  }, [applied])
-
-  useEffect(() => {
-    if (refreshToken === 0) {
-      return
-    }
-    let cancelled = false
-    Promise.resolve().then(() => {
-      if (cancelled) {
-        return
-      }
-      setError(null)
-      setIsLoading(true)
-      loadRange(appliedRef.current, appliedRef.current)
-    })
-    return () => {
-      cancelled = true
-    }
-    // refreshToken — внешний ключ обновления данных после импорта
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken])
+  function show(range) {
+    setRangeError(null)
+    setPage(0)
+    setQuery({ ...range })
+  }
 
   function handleApply(event) {
     event.preventDefault()
@@ -121,29 +112,28 @@ export default function StatisticsTab({ refreshToken = 0 }) {
       setRangeError('Начало диапазона не может быть позже конца')
       return
     }
-    setError(null)
-    setIsLoading(true)
-    loadRange(draft, applied)
+    show(draft)
   }
 
-  const columns = eachIsoDate(applied.from, applied.to)
+  const today = todayIso()
+  const dates = eachIsoDate(applied.from, applied.to)
+  const offset = Math.max(0, dates.length - page * 31)
+  const columns = dates.slice(Math.max(0, offset - 31), offset)
 
   function rowsForRecord(record) {
-    const timeOfDay = record.timeOfDay ?? []
-    if (timeOfDay.length === 0) {
-      return [{ key: String(record.id), record, timeOfDay: null, label: record.name }]
-    }
-    return timeOfDay.map((slot) => ({
-      key: `${record.id}:${slot}`,
+    const slots = new Set(record.days.map((day) => day.timeOfDay ?? null))
+    if (slots.size === 0) slots.add(null)
+    return [...slots].map((slot) => ({
+      key: record.id + ':' + slot,
       record,
       timeOfDay: slot,
-      label: `${record.name} · ${TIME_OF_DAY_LABELS[slot] ?? slot}`,
+      label: slot ? record.name + ' · ' + TIME_OF_DAY_LABELS[slot] : record.name,
     }))
   }
 
   const groups = [
     { type: 'HABIT', label: 'Привычки' },
-    { type: 'TASK', label: 'Задачи' },
+    { type: 'TASK', label: 'Активности' },
   ]
     .map((group) => ({
       ...group,
@@ -155,6 +145,32 @@ export default function StatisticsTab({ refreshToken = 0 }) {
 
   return (
     <div className="stats-tab">
+      <div className="tracker-tools">
+        {[
+          [7, '7 дней'],
+          [30, '30 дней'],
+        ].map(([n, label]) => (
+          <button
+            key={n}
+            className="habit-action"
+            onClick={() => show({ from: addDays(today, 1 - n), to: today })}
+          >
+            {label}
+          </button>
+        ))}
+        <button className="habit-action" onClick={() => show(defaultRange())}>
+          Этот месяц
+        </button>
+        <button
+          className="habit-action"
+          onClick={() => show({ from: today.slice(0, 4) + '-01-01', to: today })}
+        >
+          Этот год
+        </button>
+        <button className="habit-action" onClick={() => show({ all: true })}>
+          Всё время
+        </button>
+      </div>
       <form className="stats-controls" onSubmit={handleApply} noValidate>
         <div className="auth-field">
           <label htmlFor="stats-from">С</label>
@@ -198,12 +214,41 @@ export default function StatisticsTab({ refreshToken = 0 }) {
       {isLoading && <p className="tracker-status">Загрузка…</p>}
 
       {!isLoading && records && records.length === 0 && (
-        <p className="tracker-empty">За выбранный период привычек нет.</p>
+        <p className="tracker-empty">За выбранный период данных нет.</p>
       )}
 
       {!isLoading && records && records.length > 0 && (
         <>
+          <div className="tracker-summaries">
+            {records.map((record) => (
+              <Summary key={record.id} record={record} today={today} range={applied} />
+            ))}
+          </div>
+          <small>
+            Серия и рекорд — за выбранный период. Недельные цели считаются с понедельника. В отчёт
+            входят недели, завершившиеся в выбранном периоде, и текущая неделя, если выбрано
+            сегодня.
+          </small>
+          {dates.length > 31 && (
+            <div className="tracker-tools">
+              <button
+                className="habit-action"
+                disabled={offset <= 31}
+                onClick={() => setPage(page + 1)}
+              >
+                Раньше
+              </button>
+              {columns[0]} — {columns.at(-1)}
+              <button className="habit-action" disabled={!page} onClick={() => setPage(page - 1)}>
+                Позже
+              </button>
+            </div>
+          )}
           <div className="stats-legend">
+            <span className="stats-legend-item">
+              <span className="stats-square stats-square-pending" aria-hidden="true" />
+              ещё есть время
+            </span>
             <span className="stats-legend-item">
               <span className="stats-square stats-square-completed" aria-hidden="true" />
               выполнено
@@ -242,28 +287,37 @@ export default function StatisticsTab({ refreshToken = 0 }) {
                     </tr>
                     {group.rows.map((row) => {
                       const days = row.record.days.filter((day) =>
-                        row.timeOfDay === null ? day.timeOfDay == null : day.timeOfDay === row.timeOfDay,
+                        row.timeOfDay === null
+                          ? day.timeOfDay == null
+                          : day.timeOfDay === row.timeOfDay,
                       )
-                      const scheduled = new Set(days.map((day) => day.date))
-                      const completed = new Set(
-                        days.filter((day) => day.completed).map((day) => day.date),
-                      )
+                      const byDate = new Map(days.map((day) => [day.date, day]))
                       return (
                         <tr key={row.key}>
                           <th scope="row" className="stats-habit-name">
                             {row.label}
                           </th>
                           {columns.map((date) => {
-                            const status = completed.has(date)
+                            const day = byDate.get(date)
+                            const status = day?.completed
                               ? 'completed'
-                              : scheduled.has(date)
-                                ? 'scheduled'
-                                : 'unscheduled'
+                              : !day || group.type === 'TASK' || day.weeklyGoal
+                                ? 'unscheduled'
+                                : date === today
+                                  ? 'pending'
+                                  : 'scheduled'
                             return (
                               <td key={date} className="stats-cell">
                                 <span
                                   className={`stats-square stats-square-${status}`}
-                                  title={`${date}: ${STATUS_LABELS[status]}`}
+                                  title={[
+                                    date,
+                                    STATUS_LABELS[status],
+                                    day?.quantity > 1 && '×' + day.quantity,
+                                    day?.note,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                   aria-label={`${row.label}, ${date}: ${STATUS_LABELS[status]}`}
                                   role="img"
                                 />
@@ -281,5 +335,66 @@ export default function StatisticsTab({ refreshToken = 0 }) {
         </>
       )}
     </div>
+  )
+}
+
+function Summary({ record, today, range }) {
+  const free = record.type === 'TASK'
+  const facts = activityMetrics(record.days)
+  const plan = free
+    ? null
+    : habitMetrics([...(record.weekContext ?? []), ...record.days], today, range.to)
+  const notes = record.days.filter((day) => day.note || day.quantity > 1 || day.extra)
+  return (
+    <section className="tracker-summary">
+      <strong>{record.name}</strong>
+      {free ? (
+        <div>
+          <span>
+            Выполнений <b>{facts.count}</b>
+          </span>
+          <span>
+            Последняя дата <b>{facts.last ?? '—'}</b>
+          </span>
+          <span>
+            Средний интервал <b>{facts.interval == null ? '—' : facts.interval + ' дн.'}</b>
+          </span>
+        </div>
+      ) : (
+        <div>
+          <span>
+            По плану{' '}
+            <b>
+              {plan.done} из {plan.total}
+            </b>
+          </span>
+          <span>
+            Регулярность <b>{plan.percent == null ? '—' : plan.percent + '%'}</b>
+          </span>
+          <span>
+            Серия{' '}
+            <b>
+              {plan.streak} {plan.unit}
+            </b>
+          </span>
+          <span>
+            Рекорд{' '}
+            <b>
+              {plan.best} {plan.unit}
+            </b>
+          </span>
+        </div>
+      )}
+      {notes.length > 0 && (
+        <details>
+          <summary>Подробности отметок · {notes.length}</summary>
+          {notes.map((day) => (
+            <p key={day.date + day.timeOfDay}>
+              {day.date} {TIME_OF_DAY_LABELS[day.timeOfDay]} ×{day.quantity} {day.note}
+            </p>
+          ))}
+        </details>
+      )}
+    </section>
   )
 }

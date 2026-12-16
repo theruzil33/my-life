@@ -2,7 +2,7 @@ package com.theruzil.finance.web;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -43,20 +43,30 @@ class OperationControllerTest {
     private Long userId;
 
     private Long categoryId;
+    private Long account;
+    @Autowired private com.theruzil.finance.balance.BalanceService balances;
+
+    private Operation record(String date) {
+        Operation op = new Operation(userId, false);
+        op.change(new com.theruzil.finance.operation.dto.OperationRequest(categoryId, java.time.LocalDate.parse(date),
+                new java.math.BigDecimal("100.00"), account, null, null), null);
+        return operationRepository.save(op);
+    }
 
     @BeforeEach
     void setUp() {
         userId = randomUserId();
+        account = balances.get(userId).accounts().get(0).id();
         categoryId = categoryRepository
                 .save(new Category(userId, CategoryType.EXPENSE, "Продукты", null, NOW)).getId();
     }
 
     @Test
     void savesAndListsOperationForDate() throws Exception {
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
-                .andExpect(status().isOk())
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").isNumber())
                 .andExpect(jsonPath("$.categoryId").value(categoryId))
                 .andExpect(jsonPath("$.date").value("2026-05-13"))
@@ -69,28 +79,27 @@ class OperationControllerTest {
     }
 
     @Test
-    void savingSameCategoryAndDateUpdatesWithoutDuplicating() throws Exception {
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+    void sameCategoryAndDateRetainsBothPurchases() throws Exception {
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
-                .andExpect(status().isOk());
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
+                .andExpect(status().isCreated());
 
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":250.00}"))
-                .andExpect(status().isOk())
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":250.00}"))
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.amount").value(250.00));
 
         mockMvc.perform(get("/operations").header(UserIdFilter.USER_ID_HEADER, userId).param("date", "2026-05-13"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].amount").value(250.00));
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].amount").value(250.00));
     }
 
     @Test
     void listsOperationsForRange() throws Exception {
-        operationRepository.save(new Operation(userId, categoryId, java.time.LocalDate.parse("2026-05-15"),
-                new java.math.BigDecimal("100.00"), NOW));
+        record("2026-05-15");
 
         mockMvc.perform(get("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .param("from", "2026-05-01").param("to", "2026-05-31"))
@@ -101,8 +110,7 @@ class OperationControllerTest {
 
     @Test
     void deletesOperation() throws Exception {
-        Operation operation = operationRepository.save(new Operation(userId, categoryId,
-                java.time.LocalDate.parse("2026-05-13"), new java.math.BigDecimal("100.00"), NOW));
+        Operation operation = record("2026-05-13");
 
         mockMvc.perform(delete("/operations/" + operation.getId()).header(UserIdFilter.USER_ID_HEADER, userId))
                 .andExpect(status().isNoContent());
@@ -114,18 +122,18 @@ class OperationControllerTest {
 
     @Test
     void rejectsMissingAmount() throws Exception {
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\"}"))
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").isNotEmpty());
     }
 
     @Test
     void rejectsNonPositiveAmount() throws Exception {
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":0}"))
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + categoryId + ",\"date\":\"2026-05-13\",\"amount\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").isNotEmpty());
     }
@@ -135,9 +143,9 @@ class OperationControllerTest {
         Long foreignCategory = categoryRepository
                 .save(new Category(randomUserId(), CategoryType.INCOME, "Чужая", null, NOW)).getId();
 
-        mockMvc.perform(put("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
+        mockMvc.perform(post("/operations").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"categoryId\":" + foreignCategory + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
+                .content("{\"accountId\":" + account + ",\"categoryId\":" + foreignCategory + ",\"date\":\"2026-05-13\",\"amount\":100.00}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").isNotEmpty());
     }

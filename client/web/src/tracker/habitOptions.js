@@ -5,10 +5,13 @@ export const ACTIVITY_TYPE = {
 
 export const FREQUENCY = {
   DAILY: 'DAILY',
+  WEEKLY: 'WEEKLY',
+  FREE: 'FREE',
   SPECIFIC_WEEKDAYS: 'SPECIFIC_WEEKDAYS',
 }
 
 export const FREQUENCY_OPTIONS = [
+  { value: FREQUENCY.WEEKLY, label: 'Несколько дней в неделю' },
   { value: FREQUENCY.DAILY, label: 'Ежедневно' },
   { value: FREQUENCY.SPECIFIC_WEEKDAYS, label: 'По дням недели' },
 ]

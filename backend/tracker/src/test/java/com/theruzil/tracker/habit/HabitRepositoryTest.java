@@ -47,8 +47,7 @@ class HabitRepositoryTest {
         save(userId, "future-start", DATE.plusDays(1), HabitFrequency.DAILY, Set.of());
         save(randomUserId(), "other-user", DATE.minusDays(7), HabitFrequency.DAILY, Set.of());
 
-        List<Habit> found = habitRepository.findScheduledOn(userId, DATE, DATE.getDayOfWeek(),
-                HabitFrequency.DAILY, null);
+        List<Habit> found = habitRepository.findScheduledOn(userId, DATE, null);
 
         assertThat(found).extracting(Habit::getId).containsExactlyInAnyOrder(daily.getId(), matching.getId());
     }
@@ -58,10 +57,8 @@ class HabitRepositoryTest {
         Habit habit = save(userId, "habit", DATE.minusDays(7), HabitFrequency.DAILY, Set.of());
         Habit task = saveTyped(userId, ActivityType.TASK, "task", DATE.minusDays(7), HabitFrequency.DAILY, Set.of());
 
-        List<Habit> tasks = habitRepository.findScheduledOn(userId, DATE, DATE.getDayOfWeek(),
-                HabitFrequency.DAILY, ActivityType.TASK);
-        List<Habit> habits = habitRepository.findScheduledOn(userId, DATE, DATE.getDayOfWeek(),
-                HabitFrequency.DAILY, ActivityType.HABIT);
+        List<Habit> tasks = habitRepository.findScheduledOn(userId, DATE, ActivityType.TASK);
+        List<Habit> habits = habitRepository.findScheduledOn(userId, DATE, ActivityType.HABIT);
 
         assertThat(tasks).extracting(Habit::getId).containsExactly(task.getId());
         assertThat(habits).extracting(Habit::getId).containsExactly(habit.getId());
@@ -185,5 +182,22 @@ class HabitRepositoryTest {
 
     private static Long randomUserId() {
         return Math.abs(UUID.randomUUID().getMostSignificantBits());
+    }
+
+    @Test
+    void readsHistoricalPlanAndPauseAfterReload() {
+        Habit habit = save(userId, "gym", DATE.minusDays(8), HabitFrequency.DAILY, Set.of());
+        habit.preserveBefore(DATE.minusDays(3));
+        habit.setState(ActivityState.PAUSED);
+        habit.preserveBefore(DATE);
+        habit.setState(ActivityState.ACTIVE);
+        habit.update("gym", DATE.minusDays(8), HabitFrequency.WEEKLY, Set.of(), Set.of(TimeOfDay.DAY), NOW);
+        habit.setWeeklyGoal(3);
+        habitRepository.saveAndFlush(habit);
+        entityManager.clear();
+        assertThat(habitRepository.findScheduledOn(userId, DATE.minusDays(4), null).get(0)
+                .planOn(DATE.minusDays(4)).slots()).isEmpty();
+        assertThat(habitRepository.findScheduledOn(userId, DATE.minusDays(2), null)).isEmpty();
+        assertThat(habitRepository.findScheduledOn(userId, DATE, null).get(0).planOn(DATE).weeklyGoal()).isEqualTo(3);
     }
 }

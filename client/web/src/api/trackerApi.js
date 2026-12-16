@@ -11,8 +11,18 @@ function withQuery(path, params) {
   return serialized === '' ? path : `${path}?${serialized}`
 }
 
-function activityBody({ name, startDate, frequency, weekdays, type, timeOfDay, markPastCompleted }) {
+function activityBody({
+  name,
+  startDate,
+  frequency,
+  weekdays,
+  type,
+  timeOfDay,
+  weeklyGoal,
+  markPastCompleted,
+}) {
   const body = { name, startDate, frequency, type, timeOfDay: timeOfDay ?? [] }
+  if (frequency === 'WEEKLY') body.weeklyGoal = weeklyGoal
   if (frequency === 'SPECIFIC_WEEKDAYS') {
     body.weekdays = weekdays ?? []
   }
@@ -27,8 +37,36 @@ export const trackerApi = {
     return request(withQuery('/tracker/habits', { date, type }), { token, requiresAuth: true })
   },
 
+  catalog(token) {
+    return request('/tracker/habits/catalog', { token, requiresAuth: true })
+  },
+
+  changeState(token, id, state) {
+    return request(withQuery(`/tracker/habits/${id}/state`, { state }), {
+      method: 'PUT',
+      token,
+      requiresAuth: true,
+    })
+  },
+
+  allHistory(token) {
+    return request('/tracker/habits/history/all', { token, requiresAuth: true })
+  },
+
+  describe(token, id, date, timeOfDay, body) {
+    return request(withQuery(`/tracker/habits/${id}/completions/${date}/details`, { timeOfDay }), {
+      method: 'PUT',
+      token,
+      requiresAuth: true,
+      body,
+    })
+  },
+
   history(token, from, to) {
-    return request(withQuery('/tracker/habits/history', { from, to }), { token, requiresAuth: true })
+    return request(withQuery('/tracker/habits/history', { from, to }), {
+      token,
+      requiresAuth: true,
+    })
   },
 
   create(token, definition) {

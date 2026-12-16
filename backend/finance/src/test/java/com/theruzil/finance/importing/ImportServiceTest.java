@@ -61,7 +61,7 @@ class ImportServiceTest {
         when(categoryService.create(eq(USER_ID), any(CategoryRequest.class)))
                 .thenReturn(new CategoryResponse(1L, CategoryType.EXPENSE, "Продукты", "Еда", new BigDecimal("100.00")));
 
-        ImportResultResponse result = importService.importCsv(USER_ID, YEAR, MONTH,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, YEAR, MONTH,
                 csv("Статьи расходов", article("Еда", "Продукты", "100", "10", "", "20")));
 
         assertThat(result.createdCategories()).isEqualTo(1);
@@ -75,7 +75,7 @@ class ImportServiceTest {
         assertThat(request.getValue().plannedAmount()).isEqualByComparingTo("100.00");
 
         ArgumentCaptor<OperationRequest> operations = ArgumentCaptor.forClass(OperationRequest.class);
-        verify(operationService, times(2)).save(eq(USER_ID), operations.capture());
+        verify(operationService, times(2)).importEntry(eq(USER_ID), operations.capture());
         assertThat(operations.getAllValues()).extracting(OperationRequest::categoryId).containsOnly(1L);
         Map<LocalDate, BigDecimal> amounts = operations.getAllValues().stream()
                 .collect(Collectors.toMap(OperationRequest::date, OperationRequest::amount));
@@ -89,13 +89,13 @@ class ImportServiceTest {
         when(categoryService.list(USER_ID))
                 .thenReturn(List.of(new CategoryResponse(7L, CategoryType.EXPENSE, "Продукты", "Еда", null)));
 
-        ImportResultResponse result = importService.importCsv(USER_ID, YEAR, MONTH,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, YEAR, MONTH,
                 csv("Статьи расходов", article("Еда", "Продукты", "0", "5")));
 
         assertThat(result.createdCategories()).isZero();
         assertThat(result.savedOperations()).isEqualTo(1);
         verify(categoryService, never()).create(any(), any());
-        verify(operationService).save(eq(USER_ID), any(OperationRequest.class));
+        verify(operationService).importEntry(eq(USER_ID), any(OperationRequest.class));
     }
 
     @Test
@@ -105,7 +105,7 @@ class ImportServiceTest {
         when(categoryService.create(eq(USER_ID), any(CategoryRequest.class)))
                 .thenReturn(new CategoryResponse(8L, CategoryType.EXPENSE, "Продукты", "Еда", null));
 
-        ImportResultResponse result = importService.importCsv(USER_ID, YEAR, MONTH,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, YEAR, MONTH,
                 csv("Статьи расходов", article("Еда", "Продукты", "0", "5")));
 
         assertThat(result.createdCategories()).isEqualTo(1);
@@ -117,7 +117,7 @@ class ImportServiceTest {
         when(categoryService.list(USER_ID)).thenReturn(
                 List.of(new CategoryResponse(7L, CategoryType.EXPENSE, "Продукты", null, new BigDecimal("50.00"))));
 
-        ImportResultResponse result = importService.importCsv(USER_ID, YEAR, MONTH,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, YEAR, MONTH,
                 csv("Статьи расходов", article("Продукты", "", "100", "5")));
 
         assertThat(result.createdCategories()).isZero();
@@ -132,8 +132,8 @@ class ImportServiceTest {
         when(categoryService.list(USER_ID)).thenReturn(
                 List.of(new CategoryResponse(7L, CategoryType.EXPENSE, "Продукты", null, new BigDecimal("50.00"))));
 
-        importService.importCsv(USER_ID, YEAR, MONTH, csv("Статьи расходов", article("Продукты", "", "0", "5")));
-        importService.importCsv(USER_ID, YEAR, MONTH, csv("Статьи расходов", article("Продукты", "", "", "5")));
+        importService.importCsv(USER_ID, 9L, YEAR, MONTH, csv("Статьи расходов", article("Продукты", "", "0", "5")));
+        importService.importCsv(USER_ID, 9L, YEAR, MONTH, csv("Статьи расходов", article("Продукты", "", "", "5")));
 
         verify(categoryService, never()).edit(any(), any(), any());
         verify(categoryService, never()).create(any(), any());
@@ -148,12 +148,12 @@ class ImportServiceTest {
         days[27] = "7";
         days[28] = "5";
 
-        ImportResultResponse result = importService.importCsv(USER_ID, 2026, 2,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, 2026, 2,
                 csv("Статьи расходов", article("Продукты", "", "0", days)));
 
         assertThat(result.savedOperations()).isEqualTo(1);
         ArgumentCaptor<OperationRequest> operations = ArgumentCaptor.forClass(OperationRequest.class);
-        verify(operationService).save(eq(USER_ID), operations.capture());
+        verify(operationService).importEntry(eq(USER_ID), operations.capture());
         assertThat(operations.getValue().date()).isEqualTo(LocalDate.of(2026, 2, 28));
     }
 
@@ -162,34 +162,34 @@ class ImportServiceTest {
         when(categoryService.list(USER_ID))
                 .thenReturn(List.of(new CategoryResponse(7L, CategoryType.EXPENSE, "Продукты", null, null)));
 
-        ImportResultResponse result = importService.importCsv(USER_ID, YEAR, MONTH,
+        ImportResultResponse result = importService.importCsv(USER_ID, 9L, YEAR, MONTH,
                 csv("Статьи расходов", article("Продукты", "", "0", "0", "")));
 
         assertThat(result.savedOperations()).isZero();
-        verify(operationService, never()).save(any(), any());
+        verify(operationService, never()).importEntry(any(), any());
     }
 
     @Test
     void rejectsFileWithoutSections() {
-        assertThatThrownBy(() -> importService.importCsv(USER_ID, YEAR, MONTH, csv("нет разделов")))
+        assertThatThrownBy(() -> importService.importCsv(USER_ID, 9L, YEAR, MONTH, csv("нет разделов")))
                 .isInstanceOf(InvalidImportDataException.class);
         verifyNoInteractions(categoryService, operationService);
     }
 
     @Test
     void rejectsInvalidMonthOrYear() {
-        assertThatThrownBy(() -> importService.importCsv(USER_ID, 2026, 13, csv("Статьи расходов")))
+        assertThatThrownBy(() -> importService.importCsv(USER_ID, 9L, 2026, 13, csv("Статьи расходов")))
                 .isInstanceOf(InvalidImportDataException.class);
-        assertThatThrownBy(() -> importService.importCsv(USER_ID, null, 5, csv("Статьи расходов")))
+        assertThatThrownBy(() -> importService.importCsv(USER_ID, 9L, null, 5, csv("Статьи расходов")))
                 .isInstanceOf(InvalidImportDataException.class);
-        assertThatThrownBy(() -> importService.importCsv(USER_ID, 2026, null, csv("Статьи расходов")))
+        assertThatThrownBy(() -> importService.importCsv(USER_ID, 9L, 2026, null, csv("Статьи расходов")))
                 .isInstanceOf(InvalidImportDataException.class);
         verifyNoInteractions(categoryService, operationService);
     }
 
     @Test
     void rejectsMissingFile() {
-        assertThatThrownBy(() -> importService.importCsv(USER_ID, YEAR, MONTH, null))
+        assertThatThrownBy(() -> importService.importCsv(USER_ID, 9L, YEAR, MONTH, null))
                 .isInstanceOf(InvalidImportDataException.class);
         verifyNoInteractions(categoryService, operationService);
     }

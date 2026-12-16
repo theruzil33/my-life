@@ -10,5 +10,5 @@ import com.theruzil.tracker.habit.TimeOfDay;
 
 public record HabitOnDateResponse(Long id, String name, LocalDate startDate, HabitFrequency frequency,
         List<DayOfWeek> weekdays, LocalDate date, boolean completed, ActivityType type, List<TimeOfDay> timeOfDay,
-        List<TimeOfDayCompletion> completions) {
+        List<TimeOfDayCompletion> completions, Integer weeklyGoal, List<HabitHistoryEntry> details) {
 }

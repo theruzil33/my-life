@@ -1,0 +1,84 @@
+.finance-page { min-width: 0; }
+.finance-page .tracker-tabs { flex-wrap: wrap; }
+.wallet, .wallet-section {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 940px);
+  margin: 0 auto;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.wallet { margin-top: 16px; }
+.wallet-bar, .wallet-tools, .movement {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.wallet-bar, .movement { justify-content: space-between; }
+.wallet-bar > div > strong {
+  display: block;
+  font-size: clamp(20px, 3vw, 29px);
+  line-height: 1.5;
+}
+.wallet strong, .wallet-section strong { color: var(--text-h); }
+.wallet-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 10px;
+}
+.wallet-cards button {
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--card, var(--border));
+  color: var(--text);
+  background: color-mix(in srgb, var(--card, var(--bg)) 6%, var(--bg));
+  padding: 14px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.wallet-section button, .wallet-section input {
+  font: inherit;
+  font-size: 15px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-h);
+}
+.wallet-section button { cursor: pointer; }
+.finance-page button:disabled { opacity: .48; cursor: default; }
+.wallet-section button[aria-pressed=true], .wallet-section button:hover:enabled,
+.wallet-cards button:hover { border-color: var(--accent-border); background: var(--accent-bg); }
+.wallet-block, .wallet-preview {
+  border-radius: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.wallet-block h3, .wallet-preview { background: var(--code-bg); }
+.wallet-block h3 { margin: -12px -16px 8px; padding: 8px 16px; border-radius: 12px 12px 0 0; font-size: 16px; }
+.movement { padding: 6px 0; }
+.movement + .movement { border-top: 1px solid var(--border); }
+.movement-name { flex: 1; min-width: 95px; overflow-wrap: anywhere; }
+.movement small { display: block; }
+.wallet-section .wallet-in { color: light-dark(#137157,#74d6ae); }
+.wallet-section .wallet-out { color: light-dark(#aa3542,#ff9b9b); }
+.wallet-form { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.wallet-form input, .wallet-form select { min-width: 0; }
+.wallet-form input[type=color] { padding: 3px; height: 40px; }
+.wallet-form input[type=checkbox] { accent-color: var(--accent); }
+.finance-page .modal-actions { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .finance-page { padding: 16px 10px; }
+  .finance-page .tracker-tab { font-size: 14px; padding: 8px 4px; }
+  .wallet-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wallet-cards button { padding: 10px; font-size: 14px; }
+  .wallet-section .wallet-tools { gap: 5px; }
+  .wallet-section button, .wallet-section input { font-size: 14px; padding: 7px; }
+}

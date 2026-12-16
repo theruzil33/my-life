@@ -29,12 +29,12 @@ public class ImportController {
     @ResponseStatus(HttpStatus.CREATED)
     public ImportResultResponse importCsv(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
             @RequestParam("file") MultipartFile file, @RequestParam("year") Integer year,
-            @RequestParam("month") Integer month) {
+            @RequestParam("month") Integer month, @RequestParam Long accountId) {
         if (file == null || file.isEmpty()) {
             throw new InvalidImportDataException("Файл не загружен");
         }
         try {
-            return importService.importCsv(userId, year, month, file.getInputStream());
+            return importService.importCsv(userId, accountId, year, month, file.getInputStream());
         }
         catch (IOException ex) {
             throw new InvalidImportDataException("Не удалось прочитать файл");

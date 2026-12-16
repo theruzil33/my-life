@@ -616,4 +616,29 @@ class HabitControllerTest {
     private static Long randomUserId() {
         return Math.abs(UUID.randomUUID().getMostSignificantBits());
     }
+
+    @Test
+    void historicalDetailsSurviveScheduleChangeAndArchive() throws Exception {
+        Habit habit = seedHabit(userId, ActivityType.HABIT, "Gym", TODAY.minusDays(1), HabitFrequency.DAILY, Set.of());
+        String path = "/habits/" + habit.getId();
+        String header = UserIdFilter.USER_ID_HEADER;
+        mockMvc.perform(put(path).header(header, userId).contentType(MediaType.APPLICATION_JSON).content("""
+                {"name":"Gym","startDate":"2026-05-12","frequency":"WEEKLY","weeklyGoal":3,
+                 "timeOfDay":["MORNING"],"type":"HABIT"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.weeklyGoal").value(3));
+        String yesterday = path + "/completions/2026-05-12";
+        mockMvc.perform(put(yesterday + "/details").header(header, userId).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"quantity":3,"note":"три подхода"}
+                        """)).andExpect(status().isOk()).andExpect(jsonPath("$.details[0].quantity").value(3));
+        mockMvc.perform(put(yesterday).header(header, userId)).andExpect(status().isOk());
+        mockMvc.perform(put(path + "/state?state=ARCHIVED").header(header, randomUserId())).andExpect(status().isNotFound());
+        mockMvc.perform(put(path + "/state?state=ARCHIVED").header(header, userId)).andExpect(status().isOk());
+        mockMvc.perform(get("/habits").header(header, userId)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/habits/catalog").header(header, userId)).andExpect(jsonPath("$[0].state").value("ARCHIVED"));
+        mockMvc.perform(get("/habits/history/all").header(header, userId))
+                .andExpect(jsonPath("$[0].days.length()").value(1))
+                .andExpect(jsonPath("$[0].days[0].note").value("три подхода"))
+                .andExpect(jsonPath("$[0].days[0].quantity").value(3));
+    }
 }

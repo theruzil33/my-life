@@ -32,6 +32,27 @@ public class HabitCompletion {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    private int quantity = 1;
+
+    @Column(length = 500)
+    private String note;
+
+    public void describe(int quantity, String note) {
+        if (quantity < 1 || quantity > 9999 || (note != null && note.length() > 500)) {
+            throw new InvalidHabitDataException("Укажите количество от 1 до 9999 и комментарий до 500 символов");
+        }
+        this.quantity = quantity;
+        this.note = note;
+    }
+
+    public int getQuantity() {
+        return quantity;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
     protected HabitCompletion() {
     }
 

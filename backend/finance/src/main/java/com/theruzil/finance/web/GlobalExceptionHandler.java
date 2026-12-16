@@ -19,6 +19,12 @@ import com.theruzil.finance.operation.OperationNotFoundException;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(com.theruzil.finance.account.Accounts.Conflict.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiError handleConflict(RuntimeException ex) {
+        return new ApiError(ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidBalanceDataException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiError handleInvalidBalanceData(InvalidBalanceDataException ex) {

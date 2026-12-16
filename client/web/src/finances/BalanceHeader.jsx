@@ -1,26 +1,23 @@
-function formatAmount(value) {
-  return Number(value).toFixed(2)
-}
+import { money } from './money'
 
-export default function BalanceHeader({ balance, isLoading, error, onEdit, onImport }) {
-  return (
-    <div className="balance-header">
-      <span className="balance-label">Баланс</span>
-      {isLoading && <span className="tracker-status">Загрузка…</span>}
-      {!isLoading && error && (
-        <span className="tracker-error" role="alert">
-          {error}
-        </span>
-      )}
-      {!isLoading && !error && balance && (
-        <span className="balance-amount">{formatAmount(balance.amount)}</span>
-      )}
-      <button type="button" className="balance-edit" onClick={onEdit}>
-        Изменить начальный баланс
-      </button>
-      <button type="button" className="balance-edit balance-import" onClick={onImport}>
-        Импорт
-      </button>
+export default function BalanceHeader({ balance, onOpen, onSelect }) {
+  return <div className="wallet">
+    <div className="wallet-bar">
+      <div>Доступно для расходов<strong>{money(balance.availableBalance)}</strong></div>
+      <div>Всего средств<strong>{money(balance.totalBalance)}</strong></div>
+      <div className="wallet-tools">
+        <button className="auth-submit" disabled={balance.accounts.length < 2}
+          onClick={() => onOpen({ type: 'TRANSFER', date: balance.asOfDate })}>⇄ Перевод</button>
+        <button className="balance-edit" onClick={() => onOpen({ type: 'import' })}>Импорт</button>
+      </div>
     </div>
-  )
+    <div className="wallet-cards">
+      {balance.accounts.map(a => <button key={a.id} style={{ '--card': a.color }} onClick={() => onSelect(a.id)}>
+        <span>{a.icon} {a.name} {a.main && <span title="Основной">★</span>}</span>
+        <strong>{money(a.balance)}</strong>
+        {!a.available && <small>Вне доступной суммы</small>}
+      </button>)}
+      <button onClick={() => onOpen({ type: 'settings' })}>＋ Добавить счёт</button>
+    </div>
+  </div>
 }
