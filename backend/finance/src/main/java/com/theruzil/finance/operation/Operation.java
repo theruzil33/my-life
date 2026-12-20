@@ -41,6 +41,17 @@ public class Operation {
     @Column(name = "account_id", nullable = false)
     private Long accountId;
     private Long transferId;
+    private Long dueId;
+    private BigDecimal loanInterest;
+    private String loanSource;
+
+    public Long getDueId() { return dueId; }
+    public String getLoanSource() { return loanSource; }
+    public BigDecimal getLoanInterest() { return loanInterest; }
+    public void correctInterest(BigDecimal value) {
+        loanInterest = value;
+        loanSource = "MANUAL";
+    }
     private String commentText;
     private Boolean csvEntry;
     private boolean transferredFromV9;

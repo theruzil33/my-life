@@ -58,6 +58,7 @@ public class AccountService {
         if (!color.matches("#[a-fA-F0-9]{6}") || icon.isBlank() || icon.length() > 32)
             throw new InvalidBalanceDataException("Проверьте цвет и иконку");
         boolean available = data.available() != null ? data.available() : old == null || old.available();
+        if (id!=null) guardLoanAccount(user,id,available,false);
         if (id == null) {
             var keys = new GeneratedKeyHolder();
             var initial = start;
@@ -118,10 +119,20 @@ public class AccountService {
                     """, user, id, today, delta, request.comment());
     }
 
+    private void guardLoanAccount(long user,long id,boolean available,boolean archive) {
+        if ((!available || archive) && !db.queryForList(
+                "SELECT account_id FROM loan_settings WHERE user_id=? AND account_id=?", Long.class,user,id).isEmpty())
+            throw new Conflict("Сначала измените счёт списания кредитов");
+        if ((available || archive) && !db.queryForList(
+                "SELECT card_id FROM loans WHERE user_id=? AND card_id=?",Long.class,user,id).isEmpty())
+            throw new Conflict("Счёт связан с кредитной картой");
+    }
+
     @Transactional
     public void archive(long user, long id, Archive request) {
         var today = accounts.today();
         var account = checked(user, id, request.expectedBalance(), today);
+        guardLoanAccount(user,id,false,true);
         if (db.queryForObject("SELECT count(*) FROM finance_entries WHERE user_id=? AND account_id=? AND movement_date>?",
                 Long.class, user, id, today) > 0) throw new Conflict("Сначала перенесите будущие записи");
         if (account.main()) {

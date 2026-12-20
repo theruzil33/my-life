@@ -62,6 +62,28 @@ public class Accounts {
                 Long.class, user, id).isEmpty()) throw new OperationNotFoundException("Активный счёт не найден");
     }
 
+    public void correctPayment(long user,long due,BigDecimal delta,boolean delete) {
+        if (delta.signum()>0) {
+            var debt = db.queryForObject("""
+                    SELECT l.original-coalesce(sum(CASE WHEN d.historical OR d.kind='ADJUST' THEN d.principal
+                        ELSE o.amount-o.loan_interest END),0)
+                    FROM loans l JOIN loan_dues d ON d.loan_id=l.id
+                    LEFT JOIN finance_operations o ON o.due_id=d.id
+                    WHERE l.user_id=? AND NOT d.replaced AND l.id=(SELECT loan_id FROM loan_dues WHERE id=?)
+                    GROUP BY l.id,l.original
+                    """,BigDecimal.class,user,due);
+            if (delta.compareTo(debt)>0) throw new Conflict("Погашение превышает остаток долга");
+        }
+        if (delete) db.update("""
+                UPDATE loan_dues SET hold=true,replaced=kind IN ('TERM','REDUCE') WHERE user_id=? AND id=?
+                """,user,due);
+        db.update("""
+                UPDATE loans SET revision=revision+1,review=review OR ? OR
+                (? AND (SELECT kind FROM loan_dues WHERE id=?) IN ('TERM','REDUCE'))
+                WHERE user_id=? AND id=(SELECT loan_id FROM loan_dues WHERE id=?)
+                """,delta.signum()!=0,delete,due,user,due);
+    }
+
     public static void money(BigDecimal amount) {
         if (amount == null || amount.scale() > 2 || amount.precision() - amount.scale() > 17)
             throw new InvalidBalanceDataException("Укажите сумму с точностью до копеек");

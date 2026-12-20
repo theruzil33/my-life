@@ -11,6 +11,7 @@ vi.mock('../../src/auth/AuthContext', () => ({
 
 vi.mock('../../src/api/financeApi', () => ({
   financeApi: {
+    loans: vi.fn().mockResolvedValue(null),
     getBalance: vi.fn(),
     accounts: vi.fn(),
     movements: vi.fn(),
@@ -68,6 +69,7 @@ const balance = { availableBalance: 1300, totalBalance: 4300, asOfDate: '2026-12
 
 beforeEach(() => {
   vi.resetAllMocks()
+  financeApi.loans.mockResolvedValue(null)
   localStorage.clear()
   financeApi.accounts.mockResolvedValue(balance.accounts)
   financeApi.movements.mockResolvedValue([])

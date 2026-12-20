@@ -39,10 +39,12 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0, accou
       .then(() => Promise.all([
         financeApi.listCategories(accessToken),
         financeApi.listOperationsByRange(accessToken, from, to, accountId),
+        financeApi.loans(accessToken, '/plan?from=' + from),
       ]))
-      .then(([categoryList, operationList]) => {
+      .then(([categoryList, operationList, plan]) => {
         if (!cancelled) {
-          setCategories(categoryList)
+          setCategories(categoryList.map(c => plan?.categoryId === c.id
+            ? { ...c, plannedAmount: plan.amount, calculated: true } : c))
           setOperations(operationList)
           setLoadError(null)
         }
@@ -189,7 +191,7 @@ export default function StatisticsTab({ isActive = true, refreshToken = 0, accou
                           </th>
                         )}
                         <th scope="row" colSpan={block.group ? 1 : 2} className="stats-habit-name">
-                          {category.name}
+                          {category.name}{category.calculated && <small> · по графику</small>}
                         </th>
                         <td className="stats-cell finance-stats-plan">{planned}</td>
                         <td className="stats-cell finance-stats-delta">{delta}</td>

@@ -68,6 +68,17 @@ public class TransferService {
             id = keys.getKey().longValue();
         } else {
             checkEditable(user, id);
+            var due = linkedDue(user,id);
+            if (due!=null) {
+                if (db.update("""
+                        UPDATE finance_transfers SET loan_source='MANUAL'
+                        WHERE user_id=? AND id=? AND source_id=? AND destination_id=? AND movement_date=?
+                        AND ? <= (SELECT amount FROM loan_dues WHERE id=?) -
+                        coalesce((SELECT sum(amount) FROM finance_transfers WHERE due_id=? AND id<>?),0)
+                        """,user,id,source,destination,request.date(),request.amount(),due,due,id)==0)
+                    throw new InvalidOperationDataException("Проверьте сумму, дату и счета платежа по выписке");
+                accounts.correctPayment(user,due,BigDecimal.ZERO,false);
+            }
             db.update("""
                     UPDATE finance_operations SET transfer_id=NULL WHERE user_id=? AND transfer_id=?
                     AND (operation_date<>? OR account_id<>?)
@@ -80,10 +91,17 @@ public class TransferService {
         return new Transfer(id, source, destination, request.date(), request.amount(), request.comment());
     }
 
+    private Long linkedDue(long user,long id) {
+        return db.queryForList("SELECT due_id FROM finance_transfers WHERE user_id=? AND id=? AND due_id IS NOT NULL",
+                Long.class,user,id).stream().findFirst().orElse(null);
+    }
+
     @Transactional
     public void delete(long user, long id) {
         accounts.lock(user);
         checkEditable(user, id);
+        var due = linkedDue(user,id);
+        if (due!=null) accounts.correctPayment(user,due,BigDecimal.ZERO,true);
         db.update("UPDATE finance_operations SET transfer_id=NULL WHERE user_id=? AND transfer_id=?", user, id);
         db.update("DELETE FROM finance_transfers WHERE user_id=? AND id=?", user, id);
     }
