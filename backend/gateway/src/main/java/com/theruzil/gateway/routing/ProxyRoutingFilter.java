@@ -83,7 +83,14 @@ public class ProxyRoutingFilter extends OncePerRequestFilter {
     private void proxy(HttpServletRequest request, HttpServletResponse response, Route route) throws IOException {
         String query = request.getQueryString();
         String targetUrl = route.getTargetBaseUrl() + request.getRequestURI() + (query == null ? "" : "?" + query);
-        byte[] requestBody = request.getInputStream().readAllBytes();
+        boolean preview = request.getRequestURI().equals("/finances/loans/preview");
+        int limit = 6 * 1024 * 1024;
+        byte[] requestBody = preview ? request.getInputStream().readNBytes(limit + 1)
+                : request.getInputStream().readAllBytes();
+        if (preview && requestBody.length > limit) {
+            response.setStatus(413);
+            return;
+        }
 
         RestClient.RequestBodySpec bodySpec = restClient.method(HttpMethod.valueOf(request.getMethod()))
                 .uri(URI.create(targetUrl))

@@ -1,0 +1,39 @@
+.loans { min-width: 0; grid-template-columns: minmax(0,1fr); }
+.loans.forecast, .loan-totals {
+  margin-block: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: linear-gradient(110deg, var(--accent-bg), var(--bg));
+  box-sizing: border-box;
+}
+.loans.forecast { gap: 6px; }
+.loans.forecast input[type=number] { width: 100px; }
+.loans .wallet-block { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.loans select, .loans textarea {
+  background: var(--bg);
+  color: var(--text-h);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 15px;
+}
+.loans input, .loans select, .loans textarea { box-sizing: border-box; max-width: 100%; }
+.loans summary { cursor: pointer; color: var(--text-h); padding-block: 5px; }
+.loans fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.loans .loan-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding-block: 12px; }
+.loan-fields label { font-size: 14px; min-width: 0; }
+.loan-fields :is(input:not([type=checkbox]), select, textarea) { display: block; margin-top: 5px; }
+.loans button.primary { background: var(--text-h); color: var(--bg); }
+.loans button.primary:hover:enabled { color: var(--text-h); }
+.loan-scroll { overflow: auto; max-height: 480px; }
+.loan-scroll table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.loan-scroll th, .loan-scroll td { white-space: nowrap; padding: 9px; border-bottom: 1px solid var(--border); text-align: right; }
+.loan-scroll th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.loan-scroll :is(th,td):first-child { text-align: left; }
+.loan-scroll small, .loan-scroll progress { display: block; margin-top: 4px; }
+.loan-scroll progress { height: 6px; margin-left: auto; accent-color: var(--accent); }
+.loan-bar { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 4px; }
+.loan-bar meter { width: 100%; }
+.loans .warning, .loans [role=alert] { color: #c26426; }

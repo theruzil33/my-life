@@ -10,6 +10,7 @@ vi.mock('../../src/auth/AuthContext', () => ({
 
 vi.mock('../../src/api/financeApi', () => ({
   financeApi: {
+    loans: vi.fn().mockResolvedValue(null),
     listCategories: vi.fn(),
     listOperationsByRange: vi.fn(),
   },
@@ -26,6 +27,7 @@ const operations = [{ id: 101, categoryId: 12, date: todayIso(), amount: 150.5 }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  financeApi.loans.mockResolvedValue(null)
   financeApi.listCategories.mockResolvedValue(categories)
   financeApi.listOperationsByRange.mockResolvedValue(operations)
 })

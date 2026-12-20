@@ -1,6 +1,16 @@
 import { request } from './client'
 
 export const financeApi = {
+  loans(token, path = '', body) {
+    return request('/finances/loans' + path, {
+      method: body === undefined ? 'GET' : 'POST', token, requiresAuth: true, body,
+    })
+  },
+
+  transfers(token) {
+    return request('/finances/transfers', { token, requiresAuth: true })
+  },
+
   getBalance(token) {
     return request('/finances/balance', { token, requiresAuth: true })
   },

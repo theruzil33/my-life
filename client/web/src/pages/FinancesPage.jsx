@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import LoansTab from '../finances/LoansTab'
+import LoanForecast from '../finances/LoanForecast'
+import '../finances/loans.css'
 import CategoriesTab from '../finances/CategoriesTab'
 import OperationsTab from '../finances/OperationsTab'
 import StatisticsTab from '../finances/StatisticsTab'
@@ -12,7 +15,7 @@ import { financeApi } from '../api/financeApi'
 import { useAuth } from '../auth/AuthContext'
 import '../finances/accounts.css'
 
-const tabs = ['Операции', 'Статистика', 'Счета', 'Категории']
+const tabs = ['Операции', 'Статистика', 'Счета', 'Кредиты', 'Категории']
 
 export default function FinancesPage() {
   const { accessToken } = useAuth()
@@ -76,6 +79,8 @@ export default function FinancesPage() {
         : balance ? <BalanceHeader balance={balance} onOpen={open} onSelect={showAccount} />
           : <p className="tracker-status">Загрузка…</p>}
     </div>
+    {balance && !error && <LoanForecast key={today} today={today} version={version}
+      onLoans={() => setTab('Кредиты')} />}
     <div role="tablist" aria-label="Разделы финансов" className="tracker-tabs">
       {tabs.map(name => <button key={name} role="tab" aria-selected={tab === name}
         className={'tracker-tab' + (tab === name ? ' tracker-tab-active' : '')}
@@ -85,6 +90,7 @@ export default function FinancesPage() {
       {tab === 'Категории' && <CategoriesTab key={version} />}
       {balance && !error && <>
         {tab === 'Операции' && <OperationsTab {...common} today={today} selected={date} onDate={setDate} />}
+        {tab === 'Кредиты' && <LoansTab {...common} today={today} onDone={refresh} />}
         {tab === 'Статистика' && <StatisticsTab accounts={accounts} refreshToken={version} today={today} />}
         {tab === 'Счета' && <AccountsTab {...common} selected={selected} onSelect={showAccount} onDone={done} />}
       </>}

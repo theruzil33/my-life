@@ -176,12 +176,25 @@ class ProxyRoutingTest {
 
     @Test
     void forwardsMultipartBodyAndContentTypeToFinanceService() throws IOException {
+        multipart("/finances/imports", "text/csv", "Статьи расходов");
+        multipart("/finances/loans/preview", "application/pdf", "%PDF-1.7");
+    }
+
+    @Test
+    void loanUploadLimitsAndAuthentication() {
+        var path = "/finances/loans/preview";
+        assertThat(call(HttpMethod.POST,path,null,"{}").getStatusCode().value()).isEqualTo(401);
+        assertThat(call(HttpMethod.POST,path,jwtService.issueAccessToken(42L),"a".repeat(6*1024*1024+1))
+                .getStatusCode().value()).isEqualTo(413);
+    }
+
+    private void multipart(String path,String type,String contents) {
         String bearer = jwtService.issueAccessToken(42L);
         String boundary = "----GatewayBoundary" + UUID.randomUUID();
         byte[] multipartBody = ("--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"file\"; filename=\"Деньги.csv\"\r\n"
-                + "Content-Type: text/csv\r\n\r\n"
-                + "Статьи расходов\r\n"
+                + "Content-Type: " + type + "\r\n\r\n"
+                + contents + "\r\n"
                 + "--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"year\"\r\n\r\n2026\r\n"
                 + "--" + boundary + "\r\n"
@@ -189,7 +202,7 @@ class ProxyRoutingTest {
                 + "--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
 
         ResponseEntity<byte[]> response = RestClient.create().method(HttpMethod.POST)
-                .uri("http://localhost:" + gatewayPort + "/finances/imports")
+                .uri("http://localhost:" + gatewayPort + path)
                 .headers(headers -> {
                     headers.setBearerAuth(bearer);
                     headers.setContentType(MediaType.parseMediaType("multipart/form-data; boundary=" + boundary));
@@ -210,11 +223,11 @@ class ProxyRoutingTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(body(response)).contains("\"method\":\"POST\"");
-        assertThat(body(response)).contains("\"path\":\"/finances/imports\"");
+        assertThat(body(response)).contains("\"path\":\"" + path + "\"");
         assertThat(body(response)).contains("\"userId\":\"42\"");
         assertThat(body(response)).contains("multipart/form-data;boundary=" + boundary);
         assertThat(body(response)).contains(boundary);
-        assertThat(body(response)).contains("Статьи расходов");
+        assertThat(body(response)).contains(contents);
     }
 
     @Test

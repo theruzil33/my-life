@@ -21,6 +21,7 @@ vi.mock('../src/api/mediaApi', () => ({
 
 vi.mock('../src/api/financeApi', () => ({
   financeApi: {
+    loans: vi.fn(),
     getBalance: vi.fn(),
     accounts: vi.fn(),
     movements: vi.fn(),
@@ -51,6 +52,7 @@ function renderApp(initialEntries) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  financeApi.loans.mockResolvedValue(null)
   authApi.refresh.mockRejectedValue(new ApiError('no session', 401))
   authApi.logout.mockResolvedValue(null)
   financeApi.accounts.mockResolvedValue([])

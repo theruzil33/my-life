@@ -63,6 +63,18 @@ public class OperationService {
         var category = categories.findByIdAndUserId(data.categoryId(), user)
                 .orElseThrow(() -> new CategoryNotFoundException("Категория не найдена"));
         var op = id == null ? new Operation(user, false) : editable(user, id);
+        if (op.getDueId() != null) {
+            if (!op.getCategoryId().equals(data.categoryId()) || !op.getAccountId().equals(data.accountId())
+                    || !op.getOperationDate().equals(data.date()))
+                throw new InvalidOperationDataException("Для смены даты или счёта отмените платёж и внесите заново");
+            var interest = data.loanInterest() == null ? op.getLoanInterest() : data.loanInterest();
+            Accounts.money(interest);
+            if (interest.signum()<0 || interest.compareTo(data.amount())>0)
+                throw new InvalidOperationDataException("Проверьте сумму процентов");
+            var delta = data.amount().subtract(interest).subtract(op.getAmount().subtract(op.getLoanInterest()));
+            accounts.correctPayment(user,op.getDueId(),delta,false);
+            op.correctInterest(interest);
+        }
         Long linked = op.getTransferId();
         if (linked != null && (category.getType() != CategoryType.EXPENSE
                 || !op.getOperationDate().equals(data.date()) || !op.getAccountId().equals(data.accountId()))) {
@@ -93,6 +105,8 @@ public class OperationService {
         var operation = editable(user, id);
         if (transferId != null && !transferId.equals(operation.getTransferId()))
             throw new Accounts.Conflict("Связанный перевод изменился");
+        if (operation.getDueId()!=null)
+            accounts.correctPayment(user,operation.getDueId(),java.math.BigDecimal.ZERO,true);
         operations.delete(operation);
         if (transferId != null) {
             operations.flush();
@@ -102,6 +116,7 @@ public class OperationService {
 
     private OperationResponse response(Operation op) {
         return new OperationResponse(op.getId(), op.getCategoryId(), op.getOperationDate(), op.getAmount(),
-                op.getAccountId(), op.getCommentText(), op.getTransferId(), op.isTransferredFromV9());
+                op.getAccountId(), op.getCommentText(), op.getTransferId(), op.isTransferredFromV9(),
+                op.getDueId(), op.getLoanSource(), op.getLoanInterest());
     }
 }
