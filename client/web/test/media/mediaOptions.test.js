@@ -11,16 +11,17 @@ import {
 } from '../../src/media/mediaOptions'
 
 describe('mediaOptions', () => {
-  it('перечисляет подвкладки в порядке «Фильмы и сериалы», «Книги», «Игры»', () => {
-    expect(MEDIA_TABS.map((tab) => tab.label)).toEqual(['Фильмы и сериалы', 'Книги', 'Игры'])
+  it('перечисляет подвкладки в порядке «Фильмы», «Сериалы», «Книги», «Игры»', () => {
+    expect(MEDIA_TABS.map((tab) => tab.label)).toEqual(['Фильмы', 'Сериалы', 'Книги', 'Игры'])
     expect(MEDIA_TABS.map((tab) => tab.type)).toEqual([
       MEDIA_TYPE.FILM,
+      MEDIA_TYPE.SERIES,
       MEDIA_TYPE.BOOK,
       MEDIA_TYPE.GAME,
     ])
   })
 
-  it('открывает по умолчанию подвкладку фильмов и сериалов', () => {
+  it('открывает по умолчанию подвкладку фильмов', () => {
     expect(DEFAULT_MEDIA_TYPE).toBe(MEDIA_TYPE.FILM)
   })
 

@@ -12,6 +12,7 @@ vi.mock('../src/api/authApi', () => ({
 
 vi.mock('../src/api/mediaApi', () => ({
   mediaApi: {
+    collections: vi.fn(),
     list: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -58,6 +59,7 @@ beforeEach(() => {
   financeApi.getBalance.mockResolvedValue({ availableBalance: 0, totalBalance: 0, accounts: [], asOfDate: '2026-12-15' })
   financeApi.listCategories.mockResolvedValue([])
   financeApi.listOperationsByDate.mockResolvedValue([])
+  mediaApi.collections.mockResolvedValue([])
   mediaApi.list.mockResolvedValue([])
 })
 

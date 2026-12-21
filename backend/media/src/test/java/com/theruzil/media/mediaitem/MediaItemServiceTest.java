@@ -38,7 +38,7 @@ class MediaItemServiceTest {
 
     @BeforeEach
     void setUp() {
-        mediaItemService = new MediaItemService(mediaItemRepository);
+        mediaItemService = new MediaItemService(mediaItemRepository, org.mockito.Mockito.mock(MediaCollectionService.class));
     }
 
     @Test
@@ -126,7 +126,7 @@ class MediaItemServiceTest {
 
     @Test
     void createRejectsUnknownTypeAndStatus() {
-        assertThatThrownBy(() -> mediaItemService.create(USER_ID, new MediaItemRequest("SERIES", "Дюна", null, null)))
+        assertThatThrownBy(() -> mediaItemService.create(USER_ID, new MediaItemRequest("PODCAST", "Дюна", null, null)))
                 .isInstanceOf(InvalidMediaDataException.class);
         assertThatThrownBy(
                 () -> mediaItemService.create(USER_ID, new MediaItemRequest("FILM", "Дюна", null, "DROPPED")))
@@ -199,7 +199,7 @@ class MediaItemServiceTest {
 
     @Test
     void listRejectsUnknownType() {
-        assertThatThrownBy(() -> mediaItemService.list(USER_ID, "SERIES"))
+        assertThatThrownBy(() -> mediaItemService.list(USER_ID, "PODCAST"))
                 .isInstanceOf(InvalidMediaDataException.class);
         verifyNoInteractions(mediaItemRepository);
     }

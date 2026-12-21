@@ -1,5 +1,6 @@
 export const MEDIA_TYPE = {
   FILM: 'FILM',
+  SERIES: 'SERIES',
   BOOK: 'BOOK',
   GAME: 'GAME',
 }
@@ -31,12 +32,21 @@ export function statusLabel(status) {
 export const MEDIA_TABS = [
   {
     type: MEDIA_TYPE.FILM,
-    label: 'Фильмы и сериалы',
-    addLabel: 'Добавить фильм или сериал',
-    emptyMessage: 'Здесь пока нет фильмов и сериалов.',
-    modalTitle: 'Новый фильм или сериал',
-    editTitle: 'Редактировать фильм или сериал',
-    entityLabel: 'фильма или сериала',
+    label: 'Фильмы',
+    addLabel: 'Добавить фильм',
+    emptyMessage: 'Здесь пока нет фильмов.',
+    modalTitle: 'Новый фильм',
+    editTitle: 'Редактировать фильм',
+    entityLabel: 'фильма',
+  },
+  {
+    type: MEDIA_TYPE.SERIES,
+    label: 'Сериалы',
+    addLabel: 'Добавить сериал',
+    emptyMessage: 'Здесь пока нет сериалов.',
+    modalTitle: 'Новый сериал',
+    editTitle: 'Редактировать сериал',
+    entityLabel: 'сериала',
   },
   {
     type: MEDIA_TYPE.BOOK,
