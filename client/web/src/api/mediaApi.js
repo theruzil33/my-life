@@ -30,6 +30,18 @@ export const mediaApi = {
     })
   },
 
+  removeCollectionItem(token, id, itemId) {
+    return request(`/media/collections/${id}/items/${itemId}`, {
+      method: 'DELETE', token, requiresAuth: true,
+    })
+  },
+
+  reorderCollection(token, id, type, orderedIds) {
+    return request(`/media/collections/${id}/items/${type}/order`, {
+      method: 'PUT', body: orderedIds, token, requiresAuth: true,
+    })
+  },
+
   deleteCollection(token, id) {
     return request(`/media/collections/${id}`, { method: 'DELETE', token, requiresAuth: true })
   },

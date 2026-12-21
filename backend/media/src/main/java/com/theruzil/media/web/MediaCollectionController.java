@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import com.theruzil.media.mediaitem.MediaCollection;
+import com.theruzil.media.mediaitem.MediaKind;
 import com.theruzil.media.mediaitem.MediaCollectionService;
 
 @RestController
@@ -42,6 +43,20 @@ public class MediaCollectionController {
     public void addItems(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
             @PathVariable Long id, @RequestBody List<MediaCollectionService.Selection> selections) {
         service.addItems(userId, id, selections);
+    }
+
+    @PutMapping("/{id}/items/{type}/order")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void reorder(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
+            @PathVariable Long id, @PathVariable MediaKind type, @RequestBody List<Long> orderedIds) {
+        service.reorder(userId, id, type, orderedIds);
+    }
+
+    @DeleteMapping("/{id}/items/{itemId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeItem(@RequestAttribute(UserIdFilter.USER_ID_ATTRIBUTE) Long userId,
+            @PathVariable Long id, @PathVariable Long itemId) {
+        service.removeItem(userId, id, itemId);
     }
 
     @DeleteMapping("/{id}")

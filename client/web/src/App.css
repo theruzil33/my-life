@@ -1514,3 +1514,44 @@
   .collection-picker .modal-actions { gap: 6px; }
   .collection-picker .modal-actions button { padding: 8px; }
 }
+
+.order-hint { font-size: 14px; margin-bottom: 10px; }
+.collection-entries li[draggable=true] {
+  cursor: grab;
+  -webkit-user-drag: element;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.collection-entries li.is-dragging { opacity: 0.45; }
+.collection-entries li.drop-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent-bg);
+}
+.entry-info { flex: 1; min-width: 0; }
+.order-actions { display: grid; gap: 4px; }
+.order-actions button {
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
+  color: var(--text-h);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.order-actions button:enabled:hover { border-color: var(--accent); }
+
+.collection-detach {
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-h);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.collection-detach:hover { color: var(--accent); }

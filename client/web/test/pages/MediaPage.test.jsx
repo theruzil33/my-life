@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import MediaPage from '../../src/pages/MediaPage'
@@ -16,6 +16,8 @@ vi.mock('../../src/api/mediaApi', () => ({
     collections: vi.fn(),
     createCollection: vi.fn(),
     addCollectionItems: vi.fn(),
+    reorderCollection: vi.fn(),
+    removeCollectionItem: vi.fn(),
     renameCollection: vi.fn(),
     deleteCollection: vi.fn(),
     list: vi.fn(),
@@ -63,6 +65,68 @@ beforeEach(() => {
 })
 
 describe('MediaPage', () => {
+  it('убирает запись только из коллекции, позволяет отменить и повторить после ошибки', async () => {
+    const user = userEvent.setup()
+    mediaApi.collections.mockResolvedValue([{ id: 7, name: 'Сага' }])
+    mediaApi.list.mockResolvedValue([{ ...ITEMS.FILM[0], collectionId: 7, collectionPosition: 3 }])
+    mediaApi.removeCollectionItem.mockRejectedValueOnce(new Error('Ошибка сохранения')).mockResolvedValue(null)
+    renderMedia()
+    await screen.findByText('Сага · № 3')
+    await user.click(screen.getByRole('tab', { name: 'Коллекции' }))
+    const panel = within(screen.getByRole('tabpanel'))
+    await user.click(await panel.findByText('Сага'))
+    const detach = panel.getByRole('button', { name: 'Убрать из коллекции «Дюна»' })
+    await user.click(detach)
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(mediaApi.removeCollectionItem).not.toHaveBeenCalled()
+    await user.click(detach)
+    await user.click(screen.getByRole('button', { name: 'Убрать' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка сохранения')
+    expect(panel.getByText('№ 3 · Дюна')).toBeVisible()
+    mediaApi.list.mockResolvedValueOnce(ITEMS.FILM)
+    await user.click(screen.getByRole('button', { name: 'Убрать' }))
+    expect(mediaApi.removeCollectionItem).toHaveBeenCalledWith('jwt-token', 7, 1)
+    expect(mediaApi.remove).not.toHaveBeenCalled()
+    expect(panel.getByText(/Пустая коллекция/)).toBeVisible()
+    await user.click(panel.getByRole('button', { name: 'Добавить записи' }))
+    expect(within(screen.getByRole('dialog')).getByText('Дюна')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    await user.click(screen.getByRole('tab', { name: 'Фильмы' }))
+    expect(screen.getByText('Дюна')).toBeVisible()
+    expect(screen.queryByText('Сага · № 3')).toBeNull()
+  })
+
+  it('перетаскивает карточку в пределах раздела и пересчитывает номера', async () => {
+    const user = userEvent.setup()
+    const books = ['Первая', 'Вторая', 'Третья'].map((title, index) => ({
+      ...ITEMS.BOOK[0], title, id: index + 10, collectionId: 7,
+    }))
+    mediaApi.collections.mockResolvedValue([{ id: 7, name: 'Сага' }])
+    mediaApi.list.mockImplementation((token, type) => Promise.resolve(type ? ITEMS[type] : [
+      ...books, { ...ITEMS.FILM[0], collectionId: 7, collectionPosition: 4 },
+    ]))
+    mediaApi.reorderCollection.mockResolvedValue(null)
+    renderMedia()
+    await user.click(await screen.findByRole('tab', { name: 'Коллекции' }))
+    const panel = within(screen.getByRole('tabpanel'))
+    await user.click(await panel.findByText('Сага'))
+    const cards = within(panel.getAllByRole('list')[1])
+    const [first, , last] = cards.getAllByRole('listitem')
+    const dataTransfer = { setData: vi.fn() }
+    fireEvent.dragStart(last, { dataTransfer })
+    fireEvent.dragOver(first, { dataTransfer })
+    fireEvent.drop(first, { dataTransfer })
+    await waitFor(() => expect(cards.getAllByRole('listitem')[0]).toHaveTextContent('№ 1 · Третья'))
+    expect(cards.getAllByRole('listitem')[1]).toHaveTextContent('№ 2 · Первая')
+    expect(cards.getAllByRole('listitem')[2]).toHaveTextContent('№ 3 · Вторая')
+    expect(panel.getByText('№ 4 · Дюна')).toBeVisible()
+    expect(mediaApi.reorderCollection).toHaveBeenCalledWith('jwt-token', 7, 'BOOK', [12, 10, 11])
+    mediaApi.reorderCollection.mockRejectedValueOnce(new Error('Не удалось изменить порядок'))
+    await user.click(cards.getByRole('button', { name: 'Переместить позже: Третья' }))
+    expect(await panel.findByRole('alert')).toHaveTextContent('Не удалось изменить порядок')
+    expect(cards.getAllByRole('listitem')[0]).toHaveTextContent('№ 1 · Третья')
+  })
+
   it('добавляет за один раз записи разных видов и обновляет открытую вкладку', async () => {
     const user = userEvent.setup()
     const book = { ...ITEMS.BOOK[0], collectionId: 2, collectionPosition: 7 }

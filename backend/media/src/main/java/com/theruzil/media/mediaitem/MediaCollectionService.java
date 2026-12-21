@@ -43,6 +43,33 @@ public class MediaCollectionService {
         collections.delete(collection);
     }
 
+    public void removeItem(Long userId, Long id, Long itemId) {
+        MediaItem item = items.findByIdAndUserIdAndCollectionId(itemId, userId, id)
+                .orElseThrow(() -> new MediaItemNotFoundException("Запись в этой коллекции не найдена."));
+        item.assignCollection(null, null);
+    }
+
+    public void reorder(Long userId, Long id, MediaKind type, List<Long> orderedIds) {
+        require(userId, id);
+        Map<Long, Integer> positions = new HashMap<>();
+        for (Long itemId : orderedIds) {
+            if (itemId == null || positions.put(itemId, positions.size() + 1) != null) {
+                throw new InvalidMediaDataException("Проверьте порядок записей.");
+            }
+        }
+        List<MediaItem> entries = items.findByUserIdAndCollectionIdAndTypeOrderByIdAsc(userId, id, type);
+        if (entries.isEmpty() || entries.size() != positions.size()
+                || entries.stream().anyMatch(item -> !positions.containsKey(item.getId()))) {
+            throw new InvalidMediaDataException("Состав коллекции изменился. Обновите список и повторите попытку.");
+        }
+        for (MediaItem item : entries) {
+            Integer position = positions.get(item.getId());
+            if (!position.equals(item.getCollectionPosition())) {
+                item.assignCollection(id, position);
+            }
+        }
+    }
+
     public record Selection(Long id, Long sourceCollectionId) {}
 
     public void addItems(Long userId, Long id, List<Selection> selections) {

@@ -24,6 +24,61 @@ class MediaCollectionControllerTest {
     @Autowired MediaItemRepository items;
 
     @Test
+    void removesOnlyMembershipFromTheSpecifiedOwnersCollection() throws Exception {
+        mvc.perform(post("/items").header(USER, 7).contentType(MediaType.APPLICATION_JSON).content("""
+                {"type":"SERIES","title":"Dune","rating":9,"status":"IN_PROGRESS","seasons":["101"],
+                 "collection":{"name":"Dune","position":3}}
+                """)).andExpect(status().isCreated());
+        var series = items.findByUserIdOrderByIdAsc(7L).get(0);
+        Long id = series.getCollectionId();
+        String path = "/collections/{id}/items/{itemId}";
+        mvc.perform(delete(path, id, series.getId()).header(USER, 8)).andExpect(status().isNotFound());
+        mvc.perform(delete(path, id + 1, series.getId()).header(USER, 7)).andExpect(status().isNotFound());
+        mvc.perform(delete(path, id, series.getId()).header(USER, 7)).andExpect(status().isNoContent());
+        items.flush();
+        mvc.perform(get("/items").header(USER, 7))
+                .andExpect(jsonPath("$[0].id").value(series.getId()))
+                .andExpect(jsonPath("$[0].collectionId").doesNotExist())
+                .andExpect(jsonPath("$[0].collectionPosition").doesNotExist())
+                .andExpect(jsonPath("$[0].rating").value(9))
+                .andExpect(jsonPath("$[0].status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$[0].seasons[0]").value("101"));
+        mvc.perform(get("/collections").header(USER, 7)).andExpect(jsonPath("$[0].id").value(id));
+    }
+
+    @Test
+    void reordersOnlyTheOwnersCompleteSection() throws Exception {
+        mvc.perform(post("/collections").header(USER, 7).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Dune\"}")).andExpect(status().isCreated());
+        Long id = collections.findByUserIdOrderByNameKey(7L).get(0).getId();
+        for (String type : new String[] {"BOOK", "BOOK", "FILM"}) {
+            mvc.perform(post("/items").header(USER, 7).contentType(MediaType.APPLICATION_JSON).content("""
+                    {"type":"%s","title":"Dune","rating":8,"collection":{"id":%d,"position":5}}
+                    """.formatted(type, id))).andExpect(status().isCreated());
+        }
+        var entries = items.findByUserIdOrderByIdAsc(7L);
+        Long first = entries.get(0).getId();
+        Long second = entries.get(1).getId();
+        Long film = entries.get(2).getId();
+        String path = "/collections/{id}/items/BOOK/order";
+        String reversed = "[" + second + "," + first + "]";
+        mvc.perform(put(path, id).header(USER, 8).contentType(MediaType.APPLICATION_JSON).content(reversed))
+                .andExpect(status().isNotFound());
+        mvc.perform(put(path, id).header(USER, 7).contentType(MediaType.APPLICATION_JSON).content(reversed))
+                .andExpect(status().isNoContent());
+        for (String invalid : new String[] {"[" + first + "]", "[" + first + "," + first + "]",
+                "[" + first + "," + film + "]"}) {
+            mvc.perform(put(path, id).header(USER, 7).contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(get("/items").header(USER, 7))
+                .andExpect(jsonPath("$[0].collectionPosition").value(2))
+                .andExpect(jsonPath("$[1].collectionPosition").value(1))
+                .andExpect(jsonPath("$[1].rating").value(8))
+                .andExpect(jsonPath("$[2].collectionPosition").value(5));
+    }
+
+    @Test
     void addsMultipleTypesAndOnlyMovesFromExpectedSource() throws Exception {
         mvc.perform(post("/items").header(USER, 7).contentType(MediaType.APPLICATION_JSON).content("""
                 {"type":"BOOK","title":"Dune","rating":9}

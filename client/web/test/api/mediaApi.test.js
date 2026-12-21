@@ -10,6 +10,13 @@ beforeEach(() => {
 })
 
 describe('mediaApi', () => {
+  it('удаляет только связь с коллекцией', async () => {
+    await mediaApi.removeCollectionItem('token', 7, 1)
+    expect(request).toHaveBeenCalledWith('/media/collections/7/items/1', {
+      method: 'DELETE', token: 'token', requiresAuth: true,
+    })
+  })
+
   it('отправляет весь выбор в коллекцию одним запросом', async () => {
     const body = [{ id: 1, sourceCollectionId: null }, { id: 5, sourceCollectionId: 4 }]
     await mediaApi.addCollectionItems('token', 3, body)

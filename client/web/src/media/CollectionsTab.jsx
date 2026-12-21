@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import CollectionPicker from './CollectionPicker'
 import { mediaApi } from '../api/mediaApi'
-import { MEDIA_TABS, statusLabel } from './mediaOptions'
+import CollectionEntries from './CollectionEntries'
+import { MEDIA_TABS } from './mediaOptions'
 import { byPosition, collectionStats } from './collections'
 
-function CollectionDetails({ collection, items, onAdd, onEdit, onDelete }) {
+function CollectionDetails({ collection, items, onAdd, onEdit, onDelete, onDetach, onReorder }) {
   const { completed, percent, average, status } = collectionStats(items)
   return (
     <details className="collection-panel">
@@ -26,17 +27,7 @@ function CollectionDetails({ collection, items, onAdd, onEdit, onDelete }) {
         return (
           <section key={type}>
             <h3>{label} · {collectionStats(entries).completed} из {entries.length}</h3>
-            <ul className="collection-entries">
-              {entries.map((item) => (
-                <li key={item.id}>
-                  {item.cover && <img alt="" loading="lazy" src={item.cover} />}
-                  <div>
-                    <strong>{item.collectionPosition && `№ ${item.collectionPosition} · `}{item.title}</strong>
-                    <div>{statusLabel(item.status)}{item.rating != null && ` · ★ ${item.rating}`}</div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <CollectionEntries entries={entries} onDetach={onDetach} onReorder={(ordered) => onReorder(type, ordered)} />
           </section>
         )
       })}
@@ -62,9 +53,17 @@ export default function CollectionsTab({ token, collections, onSave, onRemove, o
     return () => { cancelled = true }
   }, [token])
 
-  function open(collection, deleting = false) {
+  async function reorder(id, type, ordered) {
+    await mediaApi.reorderCollection(token, id, type, ordered.map((item) => item.id))
+    const positions = new Map(ordered.map((item, index) => [item.id, index + 1]))
+    setItems((current) => current.map((item) => item.collectionId === id && positions.has(item.id)
+      ? { ...item, collectionPosition: positions.get(item.id) } : item))
+    onMembershipChange(ordered)
+  }
+
+  function open(collection, action = 'edit', item = null) {
     setError('')
-    setDraft({ ...collection, deleting })
+    setDraft({ ...collection, action, item })
   }
 
   async function submit(event) {
@@ -72,7 +71,12 @@ export default function CollectionsTab({ token, collections, onSave, onRemove, o
     if (busy) return
     setBusy(true)
     try {
-      if (draft.deleting) {
+      if (draft.action === 'detach') {
+        await mediaApi.removeCollectionItem(token, draft.id, draft.item.id)
+        setItems((current) => current.map((item) => item.id === draft.item.id
+          ? { ...item, collectionId: null, collectionPosition: null } : item))
+        onMembershipChange([draft.item])
+      } else if (draft.action === 'delete') {
         await mediaApi.deleteCollection(token, draft.id)
         setItems((current) => current.map((item) => item.collectionId === draft.id
           ? { ...item, collectionId: null, collectionPosition: null } : item))
@@ -103,9 +107,11 @@ export default function CollectionsTab({ token, collections, onSave, onRemove, o
               key={collection.id}
               collection={collection}
               items={items.filter((item) => item.collectionId === collection.id)}
+              onReorder={(type, ordered) => reorder(collection.id, type, ordered)}
               onAdd={() => setPicker(collection)}
               onEdit={() => open(collection)}
-              onDelete={() => open(collection, true)}
+              onDelete={() => open(collection, 'delete')}
+              onDetach={(item) => open(collection, 'detach', item)}
             />
           ))}
         </>
@@ -128,10 +134,13 @@ export default function CollectionsTab({ token, collections, onSave, onRemove, o
         }}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="collection-title">
             <h2 className="modal-title" id="collection-title">
-              {draft.deleting ? `Удалить «${draft.name}»?` : draft.id ? 'Переименовать коллекцию' : 'Новая коллекция'}
+              {draft.action === 'detach' ? `Убрать «${draft.item.title}» из коллекции «${draft.name}»?`
+                : draft.action === 'delete' ? `Удалить «${draft.name}»?` : draft.id ? 'Переименовать коллекцию' : 'Новая коллекция'}
             </h2>
             <form className="auth-form" onSubmit={submit}>
-              {draft.deleting ? <p>Все записи, оценки и прогресс останутся в медиатеке.</p> : (
+              {draft.action === 'detach' ? (
+                <p>Запись останется в медиатеке с прежней оценкой, статусом и прогрессом.</p>
+              ) : draft.action === 'delete' ? <p>Все записи, оценки и прогресс останутся в медиатеке.</p> : (
                 <div className="auth-field">
                   <label htmlFor="collection-name">Название коллекции</label>
                   <input autoFocus id="collection-name" required maxLength={120} value={draft.name}
@@ -140,10 +149,10 @@ export default function CollectionsTab({ token, collections, onSave, onRemove, o
               )}
               {error && <p role="alert" className="auth-form-error">{error}</p>}
               <div className="modal-actions">
-                <button type="button" className="modal-cancel" autoFocus={draft.deleting}
+                <button type="button" className="modal-cancel" autoFocus={draft.action !== 'edit'}
                   disabled={busy} onClick={() => setDraft(null)}>Отмена</button>
                 <button type="submit" className="auth-submit" disabled={busy || !draft.name.trim()}>
-                  {draft.deleting ? 'Удалить' : 'Сохранить'}
+                  {draft.action === 'detach' ? 'Убрать' : draft.action === 'delete' ? 'Удалить' : 'Сохранить'}
                 </button>
               </div>
             </form>

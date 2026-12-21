@@ -20,6 +20,12 @@ public interface MediaItemRepository extends JpaRepository<MediaItem, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<MediaItem> findByUserIdAndIdInOrderByIdAsc(Long userId, Collection<Long> ids);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<MediaItem> findByUserIdAndCollectionIdAndTypeOrderByIdAsc(Long userId, Long collectionId, MediaKind type);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<MediaItem> findByIdAndUserIdAndCollectionId(Long id, Long userId, Long collectionId);
+
     Optional<MediaItem> findByIdAndUserId(Long id, Long userId);
 
     List<MediaItem> findByUserIdOrderByIdAsc(Long userId);
