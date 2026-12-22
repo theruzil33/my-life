@@ -21,6 +21,18 @@ export function outstanding(d) {
   return d.receipts.length ? 0 : d.amount
 }
 
-export const title = original => 'Сбер ' + Number(original).toLocaleString('ru-RU')
+const months = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
+  'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+
+export function title(schedule, loan, used) {
+  const legacy = 'Сбер ' + Number(schedule.original).toLocaleString('ru-RU')
+  if (loan && loan.name.replaceAll('\u00a0', ' ') !== legacy.replaceAll('\u00a0', ' ')) return loan.name
+  const [year, month] = schedule.rows[0].date.split('-')
+  const base = `${legacy} (${months[Number(month) - 1]} ${year})`
+  let name = base
+  for (let i = 2; used.has(name); i++) name = `${base} · ${i}`
+  return name
+}
+
 export const number = value => value === '' || value == null ? null : Number(value)
 export const types = { LOAN: 'Потребительский', MORTGAGE: 'Ипотека', CARD: 'Кредитная карта' }

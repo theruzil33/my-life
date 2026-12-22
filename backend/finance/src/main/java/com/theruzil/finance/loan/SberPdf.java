@@ -53,23 +53,40 @@ public class SberPdf {
     private Schedule extract(byte[] bytes) throws IOException {
         try (var doc = Loader.loadPDF(bytes)) {
             require(doc.getNumberOfPages() <= 120, "Лимит 120 страниц");
-            var text = new java.io.StringWriter() {
-                @Override public void write(String value, int offset, int length) {
-                    check(length);
-                    super.write(value,offset,length);
+            String text = extractText(doc, false);
+            try {
+                return parse(text);
+            } catch (InvalidBalanceDataException | java.time.DateTimeException original) {
+                // Some Sber exports paint rows out of order near page breaks.
+                String visual = extractText(doc, true);
+                try {
+                    return parse(visual);
+                } catch (InvalidBalanceDataException | java.time.DateTimeException ignored) {
+                    throw original;
                 }
-                @Override public void write(String value) {
-                    check(value.length());
-                    super.write(value);
-                }
-                private void check(int length) {
-                    require(!Thread.currentThread().isInterrupted() && getBuffer().length()+length<=500000,
-                            "Превышен лимит текста или времени разбора");
-                }
-            };
-            new PDFTextStripper().writeText(doc,text);
-            return parse(text.toString());
+            }
         }
+    }
+
+    private String extractText(org.apache.pdfbox.pdmodel.PDDocument doc, boolean sortByPosition) throws IOException {
+        var text = new java.io.StringWriter() {
+            @Override public void write(String value, int offset, int length) {
+                check(length);
+                super.write(value,offset,length);
+            }
+            @Override public void write(String value) {
+                check(value.length());
+                super.write(value);
+            }
+            private void check(int length) {
+                require(!Thread.currentThread().isInterrupted() && getBuffer().length()+length<=500000,
+                        "Превышен лимит текста или времени разбора");
+            }
+        };
+        var stripper = new PDFTextStripper();
+        stripper.setSortByPosition(sortByPosition);
+        stripper.writeText(doc,text);
+        return text.toString();
     }
 
     Schedule parse(String text) {

@@ -24,16 +24,26 @@ export function LoanForm({ children, submit, save, onDone }) {
   </form>
 }
 
-export function LoanSettings({ token, accounts, categories, today, settings, onDone }) {
+export function LoanSettings({ token, accounts, categories, today, settings, loans = [], onDone }) {
+  const [starts, setStarts] = useState(settings?.starts ?? today)
+  const locked = !!settings?.startLocked
+  const backward = settings && starts && starts < settings.starts && !locked
+  const affected = backward ? loans.reduce((count, loan) =>
+    count + loan.rows.filter(row => row.date >= starts && row.date < settings.starts).length, 0) : 0
   const expenses = categories.filter(c => c.type === 'EXPENSE')
   const sources = accounts.filter(a => a.available && !a.archived)
   return <details className="wallet-block" open={!settings}>
     <summary>Настройки кредитов · общий счёт и категория</summary>
     <small>Автозапись создаёт операции только в приложении. Выберите первый день, за который ещё не внесены расходы вручную.</small>
-    <LoanForm onDone={onDone} submit="Сохранить настройки" save={v => financeApi.loans(token, '/settings', {
-      ...v, starts: settings?.starts ?? v.starts, enabled: !!v.enabled,
-      categoryId: Number(v.categoryId), accountId: Number(v.accountId),
-    })}>
+    <LoanForm onDone={onDone} submit="Сохранить настройки" save={v => {
+      const query = new URLSearchParams()
+      if (settings) query.set('previousStart', settings.starts)
+      if (backward && v.confirmBackward) query.set('confirmBackward', 'true')
+      return financeApi.loans(token, '/settings' + (query.size ? '?' + query : ''), {
+        starts: locked ? settings.starts : v.starts, enabled: !!v.enabled, runAt: v.runAt,
+        categoryId: Number(v.categoryId), accountId: Number(v.accountId),
+      })
+    }}>
       <label>Счёт списания<select required name="accountId" defaultValue={settings?.accountId ?? sources.find(a => a.main)?.id}>
         {sources.map(a => <option key={a.id} value={a.id}>{a.name} · {money(a.balance)}</option>)}
       </select></label>
@@ -41,7 +51,14 @@ export function LoanSettings({ token, accounts, categories, today, settings, onD
         <option value="">Выберите категорию</option>
         {expenses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select></label>
-      <label>Начало учёта<input type="date" name="starts" disabled={!!settings} defaultValue={settings?.starts ?? today} required /></label>
+      <label>Начало учёта<input type="date" name="starts" disabled={locked} value={starts}
+        onChange={e => setStarts(e.target.value)} required /></label>
+      {locked && <small>После платежа или сверки по кредиту изменить начало учёта нельзя.</small>}
+      {backward && <div className="warning" key={starts}>
+        <p>За добавленный период в графиках платежей — {affected}. Автозапись может повторно учесть расходы,
+          которые вы уже внесли вручную. Проверьте операции за этот период.</p>
+        <label><input type="checkbox" name="confirmBackward" required /> Подтверждаю перенос начала учёта назад</label>
+      </div>}
       <label>Время списания<input required type="time" name="runAt" defaultValue={settings?.runAt?.slice(0,5) ?? '09:00'} /></label>
       <label><input type="checkbox" name="enabled" defaultChecked={settings?.enabled ?? true} /> Автозаписи и план категории</label>
     </LoanForm>
