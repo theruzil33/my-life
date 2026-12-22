@@ -146,7 +146,7 @@ export default function LoansTab({ today, accounts, onDone, refreshToken }) {
       <div className="wallet-tools">{tabs.map((name,i) => <button key={name} aria-pressed={i===tab}
         onClick={() => setTab(i)}>{name}</button>)}</div>
       {tab === 0 && <>
-        <details><summary>＋ Добавить или обновить графики</summary><LoanImport {...props} /></details>
+        <details><summary>＋ Добавить или обновить графики</summary><LoanImport key={settings.starts} {...props} /></details>
         <details><summary>＋ Подключить кредитную карту</summary>
           <p>Создайте счёт во вкладке «Счета», исключите его из доступной суммы и задайте текущий долг со знаком минус.</p>
           <ContractForm {...props} />

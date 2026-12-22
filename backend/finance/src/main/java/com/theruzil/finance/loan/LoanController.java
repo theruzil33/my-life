@@ -41,17 +41,24 @@ public class LoanController {
         return book.read(user);
     }
 
+    public record SettingsRequest(long accountId,long categoryId,LocalDate starts,LocalTime runAt,boolean enabled) {}
+
     @PostMapping("/settings")
-    public void settings(@RequestAttribute(USER_ID_ATTRIBUTE) long user, @RequestBody Settings settings) {
-        service.configure(user,settings);
+    public void settings(@RequestAttribute(USER_ID_ATTRIBUTE) long user, @RequestBody SettingsRequest input,
+                         @RequestParam(defaultValue="false") boolean confirmBackward,
+                         @RequestParam(required=false) LocalDate previousStart) {
+        var settings=new Settings(input.accountId(),input.categoryId(),input.starts(),input.runAt(),input.enabled());
+        service.configure(user,settings,confirmBackward,previousStart);
     }
 
-    public record Preview(Schedule schedule, Long matchId, long revision) {}
+    public record Preview(Schedule schedule, Long matchId, long revision, RateEstimate estimate) {}
     @PostMapping("/preview")
     public Preview preview(@RequestAttribute(USER_ID_ATTRIBUTE) long user, @RequestParam MultipartFile file) {
         var schedule=pdf.read(file);
         var id=book.match(user,schedule.key());
-        return new Preview(schedule,id,id==null?0:book.read(user).find(id).revision());
+        var settings=book.settings(user);
+        var estimate=RateEstimate.from(schedule,settings==null ? accounts.today() : settings.starts());
+        return new Preview(schedule,id,id==null?0:book.read(user).find(id).revision(),estimate);
     }
 
     @PostMapping

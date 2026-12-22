@@ -42,7 +42,9 @@ class ScheduleTest {
         assertThatThrownBy(()->pdf.read(new MockMultipartFile("file",new byte[5242881]))).hasMessageContaining("5 МБ");
     }
 
-    @Test void syntheticDocument() throws IOException {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void syntheticDocument(boolean outOfOrder) throws IOException {
         var fonts=java.util.List.of("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                 "/System/Library/Fonts/Supplemental/Arial.ttf","C:/Windows/Fonts/arial.ttf");
         var path=fonts.stream().map(File::new).filter(File::isFile).findFirst();
@@ -50,19 +52,23 @@ class ScheduleTest {
         var output=new ByteArrayOutputStream();
         try (var doc=new PDDocument()) {
             var font=PDType0Font.load(doc,path.get());
-            for (var section:TEXT.split("(?=2027)")) {
+            for (var section:outOfOrder ? new String[]{TEXT} : TEXT.split("(?=2027)")) {
                 var page=new PDPage();
                 doc.addPage(page);
                 try (var stream=new PDPageContentStream(doc,page)) {
-                    stream.beginText();
-                    stream.setFont(font,12);
-                    stream.setLeading(16);
-                    stream.newLineAtOffset(20,760);
-                    for (String line:section.lines().toList()) {
-                        stream.showText(line.replace("₽","руб.").replace((char)160, (char)32));
-                        stream.newLine();
+                    var lines=section.lines().toList();
+                    var order=new java.util.ArrayList<>(java.util.stream.IntStream.range(0,lines.size()).boxed().toList());
+                    if (outOfOrder) {
+                        // Draw January before December while keeping the displayed positions intact.
+                        java.util.Collections.rotate(order.subList(2,8),3);
                     }
-                    stream.endText();
+                    for (int i:order) {
+                        stream.beginText();
+                        stream.setFont(font,12);
+                        stream.newLineAtOffset(20,760-16*i);
+                        stream.showText(lines.get(i).replace("₽","руб.").replace((char)160, (char)32));
+                        stream.endText();
+                    }
                 }
             }
             doc.save(output);

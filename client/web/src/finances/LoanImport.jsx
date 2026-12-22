@@ -3,10 +3,25 @@ import { financeApi } from '../api/financeApi'
 import { money } from './money'
 import { parseRows, number, title, outstanding } from './loanData'
 
-function draft(schedule, loan) {
-  return { schedule, name: loan?.name ?? title(schedule.original), kind: loan?.kind ?? 'LOAN',
+function draft(schedule, loan, used, estimate) {
+  return { schedule, name: title(schedule, loan, used), kind: loan?.kind ?? 'LOAN',
     target: loan?.id ?? (schedule.key ? 'new' : ''), revision: loan?.revision ?? 0,
-    automatic: loan?.automatic ?? true, rate: loan?.rate ?? '', selected: true }
+    automatic: loan?.automatic ?? true, estimate, rate: loan?.rate ?? estimate?.rate ?? '', selected: true }
+}
+
+const percent = rate => rate.toLocaleString('ru-RU', { maximumFractionDigits: 5 }) + '%'
+
+function RateHint({ estimate, saved }) {
+  if (!estimate) return null
+  if (estimate.rate == null) return <p className="warning">
+    Не удалось надёжно определить ставку. Сверьте её с договором. Для импорта ставка необязательна.
+  </p>
+  return <small>
+    Оценка по графику на начало учёта — {percent(estimate.rate)} годовых.
+    {estimate.periods.length > 1 && <> Изменения по датам платежей — {estimate.periods.map(p =>
+      p.firstPayment.split('-').reverse().join('.') + ' — ' + percent(p.rate)).join(', ')}.</>}
+    {saved != null && saved !== estimate.rate && <> В договоре сохранено {percent(saved)}. Проверьте ставку перед подтверждением.</>}
+  </small>
 }
 
 function Review({ item, loans, starts, update }) {
@@ -21,7 +36,7 @@ function Review({ item, loans, starts, update }) {
       <label>Договор<select required={item.selected} value={target} disabled={!!item.matchId}
         onChange={e => {
           const chosen = loans.find(l => l.id === Number(e.target.value))
-          update({ ...draft(schedule, chosen), target: e.target.value })
+          update({ ...draft(schedule, chosen, new Set(loans.map(l => l.name)), item.estimate), target: e.target.value })
         }}>
         <option value="">Выберите договор</option><option value="new">Новый</option>
         {loans.filter(l => !l.cardId).map(l => <option key={l.id} value={l.id}>{l.name} №{l.id}</option>)}
@@ -33,6 +48,7 @@ function Review({ item, loans, starts, update }) {
       <label>Ставка, %<input type="number" min="0" step="any" value={item.rate} onChange={e => update({ rate: e.target.value })} /></label>
       <label><input type="checkbox" checked={item.automatic} onChange={e => update({ automatic: e.target.checked })} /> Автозапись</label>
     </div>
+    <RateHint estimate={item.estimate} saved={old?.rate} />
     <details><summary>{old ? 'Сравнить графики' : 'Проверить график'} · с даты начала {future.length} строк</summary>
       {old && <p>Учётный долг {money(old.debt)}. Исполненные строки сохранятся.</p>}
       <div className="loan-scroll"><table><thead><tr><th>Дата</th>{old && <th>Было</th>}<th>Платёж</th><th>Остаток</th></tr></thead>
@@ -54,14 +70,16 @@ export default function LoanImport({ token, loans, settings, onDone }) {
   async function read(files) {
     setBusy(true)
     const batch = []
+    const used = new Set(loans.map(l => l.name))
     for (const file of files) {
       try {
         if (file.size > 5 * 1024 * 1024) throw new Error('Файл больше 5 МБ')
         const form = new FormData()
         form.append('file', file)
-        const { schedule, matchId, revision } = await financeApi.loans(token, '/preview', form)
+        const { schedule, matchId, revision, estimate } = await financeApi.loans(token, '/preview', form)
         const loan = loans.find(l => l.id === matchId)
-        batch.push({ ...draft(schedule, loan), matchId, revision, file: file.name })
+        batch.push({ ...draft(schedule, loan, used, estimate), matchId, revision, file: file.name })
+        used.add(batch.at(-1).name)
       } catch (e) { batch.push({ file: file.name, error: e.message }) }
     }
     setItems(batch)
@@ -88,7 +106,7 @@ export default function LoanImport({ token, loans, settings, onDone }) {
     e.preventDefault()
     const data = new FormData(e.target)
     try {
-      setItems([draft({ original: Number(data.get('original')), rows: parseRows(data.get('rows')) })])
+      setItems([draft({ original: Number(data.get('original')), rows: parseRows(data.get('rows')) }, null, new Set(loans.map(l => l.name)))])
       setMessage('')
     } catch (err) { setMessage(err.message) }
   }

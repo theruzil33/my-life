@@ -15,7 +15,7 @@ public final class LoanPlanner {
     public record Result(String name, BigDecimal interest, BigDecimal saving, Map<Long,LocalDate> closed,
                          Map<YearMonth,BigDecimal> monthly) {}
 
-    private static BigDecimal factor(LocalDate from,LocalDate to,BigDecimal rate) {
+    static BigDecimal factor(LocalDate from,LocalDate to,BigDecimal rate) {
         BigDecimal sum=ZERO;
         while (from.isBefore(to)) {
             var end=from.plusYears(1).withDayOfYear(1);

@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import LoansTab from '../../src/finances/LoansTab'
 import LoanForecast from '../../src/finances/LoanForecast'
 import { financeApi } from '../../src/api/financeApi'
-import { parseRows, outstanding } from '../../src/finances/loanData'
+import { parseRows, outstanding, title } from '../../src/finances/loanData'
 
 vi.mock('../../src/auth/AuthContext', () => ({ useAuth: () => ({ accessToken: 'token' }) }))
 vi.mock('../../src/api/financeApi', () => ({
@@ -50,7 +50,7 @@ it('проверяет пакет PDF и сохраняет только выб�
   financeApi.loans.mockResolvedValueOnce({ schedule, matchId: null, revision: 0 }).mockRejectedValueOnce(new Error('Нет таблицы'))
   await user.upload(screen.getByLabelText(/Графики Сбера/), ['один.pdf','два.pdf'].map(n => new File(['pdf'], n, { type: 'application/pdf' })))
   expect(await screen.findByText(/Нет таблицы/)).toBeInTheDocument()
-  expect(screen.getByDisplayValue('Сбер 200')).toBeInTheDocument()
+  expect(screen.getByDisplayValue('Сбер 200 (декабрь 2026)')).toBeInTheDocument()
   expect(financeApi.loans).toHaveBeenCalledTimes(3)
   await user.click(screen.getByText('Подтвердить выбранные'))
   expect(financeApi.loans).toHaveBeenLastCalledWith('token', '', expect.objectContaining({ schedule, id: null, revision: 0 }))
@@ -65,4 +65,79 @@ it('показывает неполный прогноз и позволяет �
   expect(onLoans).toHaveBeenCalledOnce()
   await user.selectOptions(screen.getByLabelText('Горизонт прогноза'), 'month')
   await waitFor(() => expect(financeApi.loans).toHaveBeenLastCalledWith('token', '/forecast?other=0&until=2027-01-01'))
+})
+
+it('различает одинаковые суммы и месяцы, сохраняет пользовательские названия', () => {
+  const schedule = { original: 100000, rows: [{ date: '2026-09-06' }, { date: '2027-01-06' }] }
+  const base = 'Сбер 100\u00a0000 (сентябрь 2026)'
+  const used = new Set([base, base + ' · 2'])
+  expect(title(schedule, null, used)).toBe(base + ' · 3')
+  expect(title(schedule, { name: 'Сбер 100 000' }, new Set())).toBe(base)
+  expect(title(schedule, { name: 'Ремонт' }, used)).toBe('Ремонт')
+  expect(title(schedule, { name: base + ' · 2' }, used)).toBe(base + ' · 2')
+})
+
+it('предлагает оценку только для пустой ставки и сохраняет ручную правку', async () => {
+  const user = userEvent.setup()
+  financeApi.loans.mockResolvedValueOnce({ loans: [{ ...loan, rate: 0 }], settings })
+  render(<LoansTab today={today} accounts={accounts} onDone={vi.fn()} />)
+  await user.click(await screen.findByText(/Добавить или обновить/))
+  const schedule = { original: 100, key: 'key', rows: [{ date: today, amount: 110, remaining: 0 }] }
+  const estimate = { rate: 16.9, periods: [{ firstPayment: '2025-01-01', rate: 21.9 }, { firstPayment: today, rate: 16.9 }] }
+  financeApi.loans.mockResolvedValueOnce({ schedule, matchId: 3, revision: 1, estimate })
+    .mockResolvedValueOnce({ schedule, matchId: null, revision: 0, estimate })
+    .mockResolvedValueOnce({ schedule, matchId: null, revision: 0, estimate: { rate: null, periods: [] } })
+  await user.upload(screen.getByLabelText(/Графики Сбера/), ['a','b','c'].map(n => new File(['pdf'], n+'.pdf', { type: 'application/pdf' })))
+  expect(await screen.findByText(/Не удалось надёжно/)).toBeInTheDocument()
+  const inputs = screen.getAllByLabelText('Ставка, %')
+  expect(inputs.map(i => i.value)).toEqual(['0','16.9',''])
+  expect(screen.getAllByText(/21,9%/)).toHaveLength(2)
+  await user.clear(inputs[1])
+  await user.type(inputs[1], '18')
+  await user.click(screen.getByText('Подтвердить выбранные'))
+  await waitFor(() => expect(financeApi.loans.mock.calls.slice(-3).map(c => c[2]?.rate)).toEqual([0,18,null]))
+})
+
+it('переносит начало учёта вперёд без подтверждения', async () => {
+  const user = userEvent.setup()
+  render(<LoansTab today={today} accounts={accounts} onDone={vi.fn()} />)
+  await user.click(await screen.findByText(/Настройки кредитов/))
+  fireEvent.change(screen.getByLabelText('Начало учёта'), { target: { value: '2027-01-06' } })
+  await user.click(screen.getByText('Сохранить настройки'))
+  expect(financeApi.loans).toHaveBeenLastCalledWith('token', '/settings?previousStart=2026-12-20',
+    { ...settings, starts: '2027-01-06' })
+})
+
+it('требует подтвердить перенос назад заново после изменения даты', async () => {
+  const user = userEvent.setup()
+  financeApi.loans.mockResolvedValueOnce({ settings, loans: [{ ...loan, rows: [
+    { ...due, date: '2026-12-06', historical: true }, { ...due, id: 11 },
+  ] }] })
+  render(<LoansTab today={today} accounts={accounts} onDone={vi.fn()} />)
+  await user.click(await screen.findByText(/Настройки кредитов/))
+  const date = screen.getByLabelText('Начало учёта')
+  fireEvent.change(date, { target: { value: '2026-12-06' } })
+  expect(screen.getByText(/Автозапись может повторно/)).toHaveTextContent('— 1')
+  await user.click(screen.getByText('Сохранить настройки'))
+  expect(financeApi.loans).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByLabelText(/Подтверждаю перенос/))
+  fireEvent.change(date, { target: { value: '2026-12-01' } })
+  expect(screen.getByLabelText(/Подтверждаю перенос/)).not.toBeChecked()
+  await user.click(screen.getByLabelText(/Подтверждаю перенос/))
+  await user.click(screen.getByText('Сохранить настройки'))
+  expect(financeApi.loans).toHaveBeenLastCalledWith('token', '/settings?previousStart=2026-12-20&confirmBackward=true',
+    { ...settings, starts: '2026-12-01' })
+})
+
+it('блокирует только дату после платежа и позволяет сменить время', async () => {
+  const user = userEvent.setup()
+  financeApi.loans.mockResolvedValueOnce({ settings: { ...settings, startLocked: true }, loans: [loan] })
+  render(<LoansTab today={today} accounts={accounts} onDone={vi.fn()} />)
+  await user.click(await screen.findByText(/Настройки кредитов/))
+  expect(screen.getByLabelText('Начало учёта')).toBeDisabled()
+  expect(screen.getByText(/После платежа или сверки/)).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Время списания'), { target: { value: '10:00' } })
+  await user.click(screen.getByText('Сохранить настройки'))
+  expect(financeApi.loans).toHaveBeenLastCalledWith('token', '/settings?previousStart=2026-12-20',
+    { ...settings, runAt: '10:00' })
 })

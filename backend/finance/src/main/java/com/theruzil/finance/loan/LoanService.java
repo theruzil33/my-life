@@ -31,6 +31,10 @@ public class LoanService {
     }
 
     public void configure(long user, Settings settings) {
+        configure(user,settings,false,null);
+    }
+
+    public void configure(long user, Settings settings, boolean confirmBackward, LocalDate previousStart) {
         accounts.lock(user);
         require(settings.starts()!=null && settings.runAt()!=null,"Укажите дату начала и время");
         require(accounts.list(user,accounts.today()).stream().anyMatch(a -> a.id()==settings.accountId()
@@ -42,10 +46,21 @@ public class LoanService {
             db.update("INSERT INTO loan_settings(user_id,account_id,category_id,starts,run_at,enabled) VALUES(?,?,?,?,?,?)",
                     user,settings.accountId(),settings.categoryId(),settings.starts(),settings.runAt(),settings.enabled());
         } else {
-            require(old.starts().equals(settings.starts()),"Дата начала учёта уже зафиксирована");
+            if (previousStart!=null && !previousStart.equals(old.starts()))
+                throw new Accounts.Conflict("Дата начала учёта изменилась. Обновите настройки");
+            if (!old.starts().equals(settings.starts())) {
+                require(!old.startLocked(),"После платежа или сверки изменить начало учёта нельзя");
+                require(!settings.starts().isBefore(old.starts()) || confirmBackward,
+                        "Подтвердите перенос начала учёта назад. Возможны повторные расходы");
+                db.update("""
+                        UPDATE loan_dues SET historical=(due_date < ?)
+                        WHERE user_id=? AND NOT replaced AND kind IN ('PLAN','CARD')
+                        """,settings.starts(),user);
+                db.update("UPDATE loans SET revision=revision+1 WHERE user_id=?",user);
+            }
             if (!old.enabled() && settings.enabled()) pausePast(user,null);
-            db.update("UPDATE loan_settings SET account_id=?,category_id=?,run_at=?,enabled=? WHERE user_id=?",
-                    settings.accountId(),settings.categoryId(),settings.runAt(),settings.enabled(),user);
+            db.update("UPDATE loan_settings SET account_id=?,category_id=?,starts=?,run_at=?,enabled=? WHERE user_id=?",
+                    settings.accountId(),settings.categoryId(),settings.starts(),settings.runAt(),settings.enabled(),user);
         }
     }
 
@@ -93,9 +108,12 @@ public class LoanService {
             }
         }
         var original = card ? c.limit() : old==null ? schedule.original() : old.original();
-        String name = c.name()==null || c.name().isBlank() ? card ? "Кредитная карта" :
-                "Сбер "+String.format(Locale.US,"%,.2f",original).replace(","," ").replaceFirst("[.]00$","").replace('.',',')
-                : c.name().strip();
+        String name = c.name()==null ? "" : c.name().strip();
+        if (name.isEmpty()) {
+            if (old!=null) name=old.name();
+            else if (card) name="Кредитная карта";
+            else name=defaultName(schedule,state);
+        }
         require(name.length()<=200,"Слишком длинное название");
         long id;
         if (old==null) {
@@ -113,6 +131,18 @@ public class LoanService {
         }
         if (schedule!=null) replace(user,id,old,schedule,state.settings().starts());
         return id;
+    }
+
+    private String defaultName(Schedule schedule,Book state) {
+        var date=schedule.rows().get(0).date();
+        var month=date.format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy",Locale.forLanguageTag("ru")));
+        var amount=java.text.NumberFormat.getNumberInstance(Locale.forLanguageTag("ru")).format(schedule.original());
+        var base="Сбер "+amount+" ("+month+")";
+        var used=new HashSet<String>();
+        for (var loan:state.loans()) used.add(loan.name());
+        var name=base;
+        for (int i=2;used.contains(name);i++) name=base+" · "+i;
+        return name;
     }
 
     private void replace(long user,long id,Loan old,Schedule schedule,LocalDate starts) {
@@ -215,7 +245,12 @@ public class LoanService {
         finishEarly(user,loan,loan.debt().subtract(principal));
     }
 
+    private void lockStart(long user) {
+        db.update("UPDATE loan_settings SET start_locked=true WHERE user_id=? AND NOT start_locked",user);
+    }
+
     private void finishEarly(long user,Loan loan,BigDecimal balance) {
+        lockStart(user);
         if (balance.signum()==0) {
             for (var d:loan.rows()) if (d.outstanding().signum()>0)
                 db.update("UPDATE loan_dues SET replaced=true WHERE user_id=? AND id=?",user,d.id());
@@ -268,6 +303,7 @@ public class LoanService {
             review=principal.compareTo(d.principal())!=0;
             expense(user,s,loan,d.id(),p,source);
         }
+        lockStart(user);
         touch(user,loan.id(),review);
     }
 
@@ -283,11 +319,31 @@ public class LoanService {
                 || d.date().equals(today) && LocalTime.now(clock).isBefore(s.runAt())) return;
         var amount=d.outstanding();
         if (loan.cardId()!=null && amount.compareTo(loan.debt())>0) return;
-        for (LocalDate day:List.of(d.date(),today)) {
-            if (accounts.list(user,day).stream().noneMatch(a -> a.id()==s.accountId()
-                    && a.balance().compareTo(amount)>=0)) return;
-        }
-        execute(user,s,loan,d,new Payment(loan.revision(),dueId,d.date(),amount,
+        var paymentDate=firstFundedDate(user,s.accountId(),d.date(),today,amount);
+        if (paymentDate==null) return;
+        execute(user,s,loan,d,new Payment(loan.revision(),dueId,paymentDate,amount,
                 d.amount().subtract(d.principal()),"PAY",null),true);
+    }
+
+    private LocalDate firstFundedDate(long user,long account,LocalDate due,LocalDate today,BigDecimal amount) {
+        if (accounts.list(user,today).stream().noneMatch(a -> a.id()==account && a.balance().compareTo(amount)>=0))
+            return null;
+        if (due.equals(today)) return today;
+        var balance=accounts.list(user,due).stream().filter(a -> a.id()==account).findFirst().orElseThrow().balance();
+        if (balance.compareTo(amount)>=0) return due;
+
+        // A restart can be days after the top-up. Only movement dates can change the balance.
+        record Movement(LocalDate date, BigDecimal delta) {}
+        var movements=db.query("""
+                SELECT movement_date, sum(delta) FROM finance_entries
+                WHERE user_id=? AND account_id=? AND movement_date>? AND movement_date<=?
+                GROUP BY movement_date ORDER BY movement_date
+                """,(rs,i)->new Movement(rs.getObject(1,LocalDate.class),rs.getBigDecimal(2)),
+                user,account,due,today);
+        for (var movement:movements) {
+            balance=balance.add(movement.delta());
+            if (balance.compareTo(amount)>=0) return movement.date();
+        }
+        return null;
     }
 }

@@ -12,7 +12,12 @@ import static java.math.BigDecimal.ZERO;
 
 @Repository
 public class LoanBook {
-    public record Settings(long accountId, long categoryId, LocalDate starts, LocalTime runAt, boolean enabled) {}
+    public record Settings(long accountId, long categoryId, LocalDate starts, LocalTime runAt, boolean enabled,
+                           boolean startLocked) {
+        public Settings(long accountId,long categoryId,LocalDate starts,LocalTime runAt,boolean enabled) {
+            this(accountId,categoryId,starts,runAt,enabled,false);
+        }
+    }
     public record Receipt(long id, BigDecimal amount, BigDecimal interest, LocalDate date, String source) {}
     public record Due(long id, LocalDate date, String kind, BigDecimal amount, BigDecimal principal,
                       BigDecimal remaining, boolean historical, boolean hold, List<Receipt> receipts) {
@@ -64,7 +69,7 @@ public class LoanBook {
     Settings settings(long user) {
         return db.query("SELECT * FROM loan_settings WHERE user_id=?", (r,i) ->
                 new Settings(r.getLong("account_id"),r.getLong("category_id"),r.getObject("starts",LocalDate.class),
-                        r.getObject("run_at",LocalTime.class),r.getBoolean("enabled")), user)
+                        r.getObject("run_at",LocalTime.class),r.getBoolean("enabled"),r.getBoolean("start_locked")), user)
                 .stream().findFirst().orElse(null);
     }
 
