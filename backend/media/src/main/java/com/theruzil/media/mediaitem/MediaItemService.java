@@ -3,6 +3,8 @@ package com.theruzil.media.mediaitem;
 import java.time.Instant;
 import java.util.List;
 
+import tools.jackson.databind.JsonNode;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,7 +23,10 @@ public class MediaItemService {
 
     private final MediaItemRepository mediaItemRepository;
 
-    public MediaItemService(MediaItemRepository mediaItemRepository) {
+    private final MediaCollectionService collections;
+
+    public MediaItemService(MediaItemRepository mediaItemRepository, MediaCollectionService collections) {
+        this.collections = collections;
         this.mediaItemRepository = mediaItemRepository;
     }
 
@@ -35,6 +40,10 @@ public class MediaItemService {
         String description = normalizeDescription(request.description());
         MediaStatus status = parseStatus(request.status(), DEFAULT_STATUS);
         MediaItem item = new MediaItem(userId, type, title, description, status, Instant.now());
+        item.setCover(MediaCover.validate(request.cover()));
+        applyRating(item, request.rating());
+        item.updateSeasons(request.seasons());
+        collections.assign(item, request.collection());
         return toResponse(mediaItemRepository.save(item));
     }
 
@@ -55,6 +64,15 @@ public class MediaItemService {
         String description = normalizeDescription(request.description());
         MediaStatus status = parseStatus(request.status(), null);
         MediaItem item = requireItem(userId, itemId);
+        if (request.cover() != null) {
+            item.setCover(MediaCover.validate(request.cover()));
+        }
+        if (request.type() != null) {
+            item.changeScreenType(parseType(request.type()));
+        }
+        applyRating(item, request.rating());
+        item.updateSeasons(request.seasons());
+        collections.assign(item, request.collection());
         item.edit(title, description, status, Instant.now());
         return toResponse(item);
     }
@@ -67,6 +85,22 @@ public class MediaItemService {
     private MediaItem requireItem(Long userId, Long itemId) {
         return mediaItemRepository.findByIdAndUserId(itemId, userId)
                 .orElseThrow(() -> new MediaItemNotFoundException("Media item not found"));
+    }
+
+    private void applyRating(MediaItem item, JsonNode rating) {
+        // Omitted fields preserve the rating on status-only edits. Explicit null clears it.
+        if (rating == null || rating.isMissingNode()) {
+            return;
+        }
+        if (rating.isNull()) {
+            item.setRating(null);
+            return;
+        }
+        if (!rating.isIntegralNumber() || !rating.canConvertToInt()
+                || rating.intValue() < 1 || rating.intValue() > 10) {
+            throw new InvalidMediaDataException("Rating must be an integer from 1 to 10");
+        }
+        item.setRating(rating.intValue());
     }
 
     private String normalizeTitle(String title) {
@@ -104,7 +138,7 @@ public class MediaItemService {
             return MediaKind.valueOf(type.trim());
         }
         catch (IllegalArgumentException ex) {
-            throw new InvalidMediaDataException("Media item type must be FILM, BOOK or GAME");
+            throw new InvalidMediaDataException("Media item type must be FILM, SERIES, BOOK or GAME");
         }
     }
 
@@ -126,6 +160,7 @@ public class MediaItemService {
 
     private MediaItemResponse toResponse(MediaItem item) {
         return new MediaItemResponse(item.getId(), item.getType(), item.getTitle(), item.getDescription(),
-                item.getStatus());
+                item.getStatus(), item.getCover(), item.getRating(), item.getSeasons(),
+                item.getCollectionId(), item.getCollectionPosition());
     }
 }

@@ -16,7 +16,7 @@ export const APPS = [
   {
     id: 'media',
     title: 'Медиатека',
-    description: 'Фильмы, книги и игры',
+    description: 'Фильмы, сериалы, книги и игры',
     path: '/media',
     enabled: true,
   },

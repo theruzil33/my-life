@@ -7,8 +7,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +47,146 @@ class MediaItemControllerTest {
     @BeforeEach
     void setUp() {
         userId = randomUserId();
+    }
+
+    @Test
+    void savesPerEpisodeProgressAndPreservesItOnOtherEdits() throws Exception {
+        mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","type":"SERIES","seasons":["000000","00000000"]}
+                        """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.seasons[1]").value("00000000"));
+        Long id = mediaItemRepository.findByUserIdOrderByIdAsc(userId).get(0).getId();
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","status":"IN_PROGRESS","seasons":["101000","01000000"]}
+                        """))
+                .andExpect(status().isOk());
+        mediaItemRepository.flush();
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","status":"IN_PROGRESS","rating":9}
+                        """))
+                .andExpect(jsonPath("$.seasons[0]").value("101000"));
+        mockMvc.perform(get("/items").header(UserIdFilter.USER_ID_HEADER, userId))
+                .andExpect(jsonPath("$[0].seasons[1]").value("01000000"));
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","status":"IN_PROGRESS","seasons":[]}
+                        """))
+                .andExpect(jsonPath("$.seasons").isEmpty());
+    }
+
+    @Test
+    void rejectsInvalidSeasons() throws Exception {
+        for (String body : new String[] {
+                """
+                {"title":"Dark","type":"FILM","seasons":["10"]}
+                """,
+                """
+                {"title":"Dark","type":"SERIES","seasons":[""]}
+                """,
+                """
+                {"title":"Dark","type":"SERIES","seasons":["102"]}
+                """ }) {
+            mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void createsPreservesChangesAndClearsRating() throws Exception {
+        mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dune","type":"BOOK","rating":10}
+                        """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.rating").value(10));
+
+        Long id = mediaItemRepository.findByUserIdOrderByIdAsc(userId).get(0).getId();
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dune","status":"COMPLETED"}
+                        """))
+                .andExpect(jsonPath("$.rating").value(10));
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dune","status":"COMPLETED","rating":1}
+                        """))
+                .andExpect(jsonPath("$.rating").value(1));
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dune","status":"COMPLETED","rating":null}
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rating").doesNotExist());
+        mockMvc.perform(get("/items").header(UserIdFilter.USER_ID_HEADER, userId))
+                .andExpect(jsonPath("$[0].title").value("Dune"))
+                .andExpect(jsonPath("$[0].rating").doesNotExist());
+    }
+
+    @Test
+    void rejectsInvalidRatings() throws Exception {
+        for (String value : new String[] {"0", "11", "5.5", "true"}) {
+            mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"title":"Hades","type":"GAME","rating":%s}
+                            """.formatted(value)))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void keepsCoverWhenMovingSeriesAndChangingStatusUntilExplicitRemoval() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(10, 15, BufferedImage.TYPE_INT_RGB), "jpeg", bytes);
+        String cover = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray());
+        mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","type":"FILM","cover":"%s"}
+                        """.formatted(cover)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cover").value(cover));
+
+        Long id = mediaItemRepository.findByUserIdOrderByIdAsc(userId).get(0).getId();
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","type":"SERIES","status":"IN_PROGRESS"}
+                        """))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/items").param("type", "SERIES").header(UserIdFilter.USER_ID_HEADER, userId))
+                .andExpect(jsonPath("$[0].cover").value(cover))
+                .andExpect(jsonPath("$[0].status").value("IN_PROGRESS"));
+        mockMvc.perform(put("/items/{id}", id).header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","status":"COMPLETED","cover":""}
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cover").doesNotExist());
+    }
+
+    @Test
+    void rejectsInvalidImage() throws Exception {
+        mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"title":"Dark","type":"SERIES","cover":"data:image/jpeg;base64,AABB"}
+                        """))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -166,7 +311,7 @@ class MediaItemControllerTest {
     void rejectsUnknownTypeAndStatus() throws Exception {
         mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"type\":\"SERIES\",\"title\":\"Дюна\"}"))
+                .content("{\"type\":\"PODCAST\",\"title\":\"Дюна\"}"))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(post("/items").header(UserIdFilter.USER_ID_HEADER, userId)
@@ -174,7 +319,7 @@ class MediaItemControllerTest {
                 .content("{\"type\":\"FILM\",\"title\":\"Дюна\",\"status\":\"DROPPED\"}"))
                 .andExpect(status().isBadRequest());
 
-        mockMvc.perform(get("/items").param("type", "SERIES").header(UserIdFilter.USER_ID_HEADER, userId))
+        mockMvc.perform(get("/items").param("type", "PODCAST").header(UserIdFilter.USER_ID_HEADER, userId))
                 .andExpect(status().isBadRequest());
     }
 

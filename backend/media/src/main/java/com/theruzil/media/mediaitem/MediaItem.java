@@ -1,6 +1,7 @@
 package com.theruzil.media.mediaitem;
 
 import java.time.Instant;
+import java.util.List;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -41,6 +42,72 @@ public class MediaItem {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Column(columnDefinition = "text")
+    private String cover;
+
+    private Integer rating;
+
+    @Column(name = "collection_id")
+    private Long collectionId;
+
+    @Column(name = "collection_position")
+    private Integer collectionPosition;
+
+    public Long getCollectionId() { return collectionId; }
+    public Integer getCollectionPosition() { return collectionPosition; }
+
+    void assignCollection(Long id, Integer position) {
+        collectionId = id;
+        collectionPosition = position;
+        updatedAt = Instant.now();
+    }
+
+    // One bit per episode, ordered by season. Keep progress if moved to films and back.
+    @Column(columnDefinition = "text")
+    private String seasons;
+
+    public List<String> getSeasons() {
+        return type == MediaKind.SERIES && seasons != null ? List.of(seasons.split(",")) : List.of();
+    }
+
+    void updateSeasons(List<String> values) {
+        if (values == null) {
+            return;
+        }
+        if (type != MediaKind.SERIES || values.size() > 100) {
+            throw new InvalidMediaDataException("Only series can have up to 100 seasons");
+        }
+        for (String season : values) {
+            if (season == null || !season.matches("[01]{1,1000}")) {
+                throw new InvalidMediaDataException("Each season must contain 1 to 1000 episode flags");
+            }
+        }
+        seasons = values.isEmpty() ? null : String.join(",", values);
+    }
+
+    public Integer getRating() {
+        return rating;
+    }
+
+    void setRating(Integer rating) {
+        this.rating = rating;
+    }
+
+    public String getCover() {
+        return cover;
+    }
+
+    void setCover(String cover) {
+        this.cover = cover;
+    }
+
+    void changeScreenType(MediaKind next) {
+        if ((type == MediaKind.FILM || type == MediaKind.SERIES)
+                && (next == MediaKind.FILM || next == MediaKind.SERIES)) {
+            type = next;
+        }
+    }
 
     protected MediaItem() {
     }
