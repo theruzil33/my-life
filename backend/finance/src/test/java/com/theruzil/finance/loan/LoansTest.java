@@ -22,6 +22,21 @@ import static java.math.BigDecimal.*;
 @SpringBootTest
 @AutoConfigureMockMvc
 class LoansTest {
+    @Autowired RepaymentController repayment;
+    @Test void personalPlanDoesNotChangeLoans() {
+        var before=book.read(user);
+        var bonus=new RepaymentController.Bonus(today,TEN);
+        repayment.save(user,new RepaymentController.Plan(valueOf(120),id,List.of(bonus)));
+        assertThat(repayment.read(user).bonuses().get(0).amount()).isEqualByComparingTo(TEN);
+        assertThat(repayment.read(user+1)).isNull();
+        assertThatThrownBy(()->repayment.save(user,new RepaymentController.Plan(TEN,id,List.of(bonus,bonus))))
+                .isInstanceOf(com.theruzil.finance.balance.InvalidBalanceDataException.class);
+        assertThat(repayment.read(user).monthly()).isEqualByComparingTo("120");
+        repayment.save(user,new RepaymentController.Plan(TEN,null,List.of()));
+        assertThat(repayment.read(user).bonuses()).isEmpty();
+        assertThat(book.read(user)).isEqualTo(before);
+    }
+
     @Autowired LoanService service;
     @Autowired LoanBook book;
     @Autowired LoanController controller;

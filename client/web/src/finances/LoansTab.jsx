@@ -5,6 +5,7 @@ import { money } from './money'
 import { types, paid, outstanding } from './loanData'
 import { LoanSettings, ContractForm, PaymentForm, LoanForm } from './LoanForms'
 import LoanPlan from './LoanPlan'
+import RepaymentPlan from './RepaymentPlan'
 import LoanImport from './LoanImport'
 
 const tabs = ['Мои кредиты', 'Календарь платежей', 'План погашения']
@@ -154,7 +155,10 @@ export default function LoansTab({ today, accounts, onDone, refreshToken }) {
         <Contracts {...props} />
       </>}
       {tab === 1 && <Schedule {...props} rows={rows} key={refreshToken} />}
-      {tab === 2 && <LoanPlan token={token} loans={loans} key={refreshToken} />}
+      {tab === 2 && <>
+        <RepaymentPlan token={token} loans={loans} today={today} />
+        <LoanPlan token={token} loans={loans} key={refreshToken} />
+      </>}
     </>}
   </div>
 }

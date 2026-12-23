@@ -37,3 +37,15 @@
 .loan-bar { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 4px; }
 .loan-bar meter { width: 100%; }
 .loans .warning, .loans [role=alert] { color: #c26426; }
+.repay-month { border: 1px solid var(--border); border-radius: 12px; padding: 8px 14px; font-variant-numeric: tabular-nums; }
+.repay-month[open] { background: var(--accent-bg); }
+.repay-month summary strong { display: inline-block; min-width: 150px; text-transform: capitalize; }
+.repay-month summary span { color: var(--accent); margin-right: 12px; }
+.repay-month summary b { float: right; }
+.repay-line, .repay-info { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 10px 0; }
+.repay-line { border-top: 1px solid var(--border); align-items: center; }
+.repay-line small { display: block; margin-top: 4px; }
+.repay-info { font-size: 14px; }
+@media (max-width: 800px) {
+  .repay-month summary b, .repay-month summary span { display: block; float: none; margin-top: 5px; }
+}
