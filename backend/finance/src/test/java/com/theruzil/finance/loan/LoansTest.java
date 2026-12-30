@@ -62,6 +62,25 @@ class LoansTest {
 
     Loan loan() { return book.read(user).find(id); }
 
+    @Test void closeWithZeroAdjustmentPreservesManualExpenseAndStopsSchedule() {
+        operations.save(user,null,new com.theruzil.finance.operation.dto.OperationRequest(
+                category,today,valueOf(220),account,"Кредит уже оплачен",null));
+        var expenses=operations.list(user,today,today,null);
+        var before=loan();
+        service.pay(user,id,new Payment(before.revision(),null,today,ZERO,ZERO,"ADJUST",null));
+        service.automatic(user,id,before.rows().get(1).id());
+
+        var closed=loan();
+        assertThat(closed.debt()).isZero();
+        assertThat(closed.review()).isFalse();
+        assertThat(closed.rows()).extracting(Due::kind).containsExactly("PLAN","ADJUST");
+        assertThat(closed.rows()).allSatisfy(d -> assertThat(d.outstanding()).isZero());
+        assertThat(controller.plan(user,today).amount()).isZero();
+        assertThat(controller.plan(user,today.plusMonths(1)).amount()).isZero();
+        assertThat(operations.list(user,today,today,null)).isEqualTo(expenses);
+        assertThat(store.list(user,today).get(0).balance()).isEqualByComparingTo("780");
+    }
+
     @Test void raceCorrectionCancellationAndRepeat() throws Exception {
         var before=loan();
         long due=before.rows().get(1).id();

@@ -36,6 +36,19 @@ it('показывает календарь и отправляет платёж
   expect(done).toHaveBeenCalledOnce()
 })
 
+it('закрывает кредит через сверку с нулевым остатком только после подтверждения', async () => {
+  const user = userEvent.setup()
+  const done = vi.fn()
+  render(<LoansTab today={today} accounts={accounts} onDone={done} />)
+  await user.click(await screen.findByText('Сбер 100 №3'))
+  await user.click(screen.getByText('Закрыть кредит без списания'))
+  expect(financeApi.loans).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByText('Подтвердить закрытие'))
+  expect(financeApi.loans).toHaveBeenLastCalledWith('token', '/3/payments',
+    { kind: 'ADJUST', amount: 0, interest: 0, revision: 1, date: today })
+  expect(done).toHaveBeenCalledOnce()
+})
+
 it('разбирает вставку из таблицы и вычитает частичный перевод по выписке', () => {
   expect(parseRows('20.12.2026\t1 200,50\t0')).toEqual([{ date: today, amount: 1200.5, remaining: 0 }])
   expect(() => parseRows('дата;сто;0')).toThrow('строку 1')

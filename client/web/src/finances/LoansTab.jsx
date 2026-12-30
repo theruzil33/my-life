@@ -29,7 +29,7 @@ function Schedule({ rows, ...props }) {
       const open = outstanding(due)
       const principal = due.receipts.length ? sum(due.receipts, r => r.amount - r.interest) : due.principal
       const adjustment = due.kind === 'ADJUST'
-      const status = adjustment ? 'Сверка' : due.historical ? 'История' : !open ? 'Внесено' :
+      const status = adjustment ? (due.remaining === 0 ? 'Закрытие без списания' : 'Сверка') : due.historical ? 'История' : !open ? 'Внесено' :
         loan.review ? 'Проверить график' : loan.cardId && open > loan.debt ? 'Проверить выписку' :
         due.hold || !loan.automatic || !settings.enabled ? 'Вручную' :
         due.date <= today && available < open ? 'Не хватает средств' :
@@ -102,6 +102,19 @@ function Contracts({ loans, ...props }) {
         <details><summary>Сверить основной долг с банком</summary>
           <small>Корректировка сохранится в истории без расхода. Затем обновите график.</small>
           <PaymentForm {...props} loan={loan} kind="ADJUST" />
+        </details>
+        <details><summary>Закрыть кредит без списания</summary>
+          <p>Если вы уже учли все платежи вручную, закройте кредит здесь. Долг обнулится, договор перейдёт
+            в архив, а оставшиеся платежи исчезнут из плана. Операции и баланс счёта не изменятся.</p>
+          {!props.settings.startLocked && <small>После закрытия изменить дату начала учёта кредитов нельзя.</small>}
+          {props.settings.starts > props.today ? <p>Закрытие доступно с начала учёта ({props.settings.starts}).</p> :
+          <LoanForm onDone={props.onDone} submit="Подтвердить закрытие"
+            save={v => financeApi.loans(props.token, '/' + loan.id + '/payments', {
+              kind: 'ADJUST', amount: 0, interest: 0, revision: loan.revision, date: v.date,
+            })}>
+            <label>Дата закрытия<input type="date" name="date" required min={props.settings.starts}
+              max={props.today} defaultValue={props.today} /></label>
+          </LoanForm>}
         </details>
       </>}
       <Schedule {...props} rows={loan.rows.map(due => ({ loan, due }))} />
